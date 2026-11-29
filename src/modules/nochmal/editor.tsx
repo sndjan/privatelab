@@ -29,7 +29,7 @@ import { SheetSvg } from "./sheet-svg";
 import { StickerPanel } from "./stickers";
 import { CartoonDiamond } from "./symbols";
 import { ThemedBomb, ThemedBox, ThemedHeart, ThemedStar } from "./themes";
-import { Choice, display, Heading, Panel, Stepper } from "./ui";
+import { Choice, display, Heading, Panel, Segmented, Stepper } from "./ui";
 
 type Mark = "stars" | "gold" | "diamonds";
 type SettingsTab = "spiel" | "leisten" | "aussehen" | "sticker";
@@ -388,6 +388,19 @@ export function SheetEditor({ sheet, onChange }: { sheet: Sheet; onChange: (shee
                 </>
               )}
             </Panel>
+            {sheet.scoring && (
+              <Panel>
+                <Segmented
+                  label="Name & Datum unter TOTAL"
+                  value={sheet.nameDate ? "an" : "aus"}
+                  options={[
+                    { id: "an", name: "An" },
+                    { id: "aus", name: "Aus" },
+                  ]}
+                  onChange={(value) => set({ nameDate: value === "an" })}
+                />
+              </Panel>
+            )}
             {sheet.rowBonuses.length > 0 && <RowBonusPanel sheet={sheet} onChange={(rowBonuses) => set({ rowBonuses })} />}
           </>
         )}
