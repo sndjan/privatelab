@@ -97,6 +97,14 @@ export const moduleMeta: ModuleMeta[] = [
     status: "live",
   },
   {
+    id: "gym",
+    name: "Gym Challenge",
+    description: "3× pro Woche ins Gym, ein Jahr lang: Foto als Beweis, Wochenboard, Chat mit Reaktionen, Erinnerungen und Statistik.",
+    icon: "🏋️",
+    category: "alltag",
+    status: "live",
+  },
+  {
     id: "fokus",
     name: "Fokusküche",
     description: "Fokus-Timer, der nebenbei ein Menü kocht: 3 × 45 Minuten, dazwischen 15 Minuten Tee.",
