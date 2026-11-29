@@ -8,6 +8,7 @@ import CrosswordModule from "./crossword";
 import EventsModule from "./events";
 import FireModule from "./fire";
 import FokusModule from "./fokus";
+import GymModule from "./gym";
 import KanzleiModule from "./kanzlei";
 import KegelnModule from "./kegeln";
 import { moduleMeta, type ModuleMeta } from "./meta";
@@ -41,6 +42,7 @@ const pages: Record<string, ComponentType<ModulePageProps>> = {
   events: EventsModule,
   fire: FireModule,
   fokus: FokusModule,
+  gym: GymModule,
   kanzlei: KanzleiModule,
   kegeln: KegelnModule,
   nochmal: NochmalModule,
