@@ -1,9 +1,27 @@
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { Loading } from "@/components/loading";
 import { getCurrentUser } from "@/lib/auth";
+import { getLiveModuleMeta, moduleAppIcon } from "@/lib/module-app";
 import { createClient } from "@/lib/supabase/server";
 import { getModule } from "@/modules/registry";
+
+// Each module links its own manifest, so "Zum Startbildschirm hinzufügen"
+// on a module page installs that module as an app of its own.
+export async function generateMetadata({ params }: PageProps<"/m/[module]">): Promise<Metadata> {
+  const { module: moduleId } = await params;
+  const meta = getLiveModuleMeta(moduleId);
+  if (!meta) return {};
+
+  return {
+    title: meta.name,
+    description: meta.description,
+    manifest: `/m/${meta.id}/manifest.webmanifest`,
+    appleWebApp: { capable: true, title: meta.name, statusBarStyle: "default" },
+    icons: { apple: { url: moduleAppIcon(meta.id, "192"), sizes: "192x192" } },
+  };
+}
 
 export default function ModulePage({ params, searchParams }: PageProps<"/m/[module]">) {
   return (
