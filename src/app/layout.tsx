@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { ConfirmDialogHost } from "@/components/confirm-dialog";
 import { Feedback } from "@/components/feedback";
 import { AllModulesLink, HeaderBrand, HeaderBrandFallback } from "@/components/header-brand";
+import { InstallModuleButton } from "@/components/install-module";
 import { NavigationProgress } from "@/components/navigation-progress";
 import { ServiceWorker } from "@/components/service-worker";
 import { QueryProvider } from "@/lib/query/provider";
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { RememberSession } from "@/components/session-hint";
 import { getCurrentUser } from "@/lib/auth";
+import { appModeScript } from "@/lib/app-mode";
 import { sessionScript } from "@/lib/session-hint";
 import { themeColors, themeScript } from "@/lib/theme";
 import "./globals.css";
@@ -53,6 +55,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <meta name="theme-color" content={themeColors.light} suppressHydrationWarning />
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         <script dangerouslySetInnerHTML={{ __html: sessionScript }} />
+        <script dangerouslySetInnerHTML={{ __html: appModeScript }} />
       </head>
       <body className="flex min-h-full flex-col pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
         <QueryProvider>
@@ -63,6 +66,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 <HeaderBrand />
               </Suspense>
               <div className="ml-auto flex shrink-0 items-center gap-1">
+                {/* Needs the URL, which is only known per request. Also for
+                    visitors of public modules. */}
+                <Suspense>
+                  <InstallModuleButton />
+                </Suspense>
                 {/* Until the session is checked, shows the signed-in icons if the
                     browser remembers being signed in (see lib/session-hint). */}
                 <Suspense
