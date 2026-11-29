@@ -7,7 +7,7 @@ import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { moduleMeta } from "@/modules/meta";
 
-function useCurrentModule() {
+export function useCurrentModule() {
   const pathname = usePathname();
   const moduleId = pathname.match(/^\/m\/([^/]+)/)?.[1];
   return moduleMeta.find((meta) => meta.id === moduleId && meta.status === "live");
@@ -52,11 +52,11 @@ export function HeaderBrandFallback() {
 }
 
 // Way back to all modules, shown on module pages only (elsewhere the logo
-// already leads there).
+// already leads there). Hidden in a module installed as an app of its own.
 export function AllModulesLink() {
   if (!useCurrentModule()) return null;
   return (
-    <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
+    <Button asChild variant="ghost" size="icon" className="text-muted-foreground module-app:hidden">
       <Link href="/dashboard" aria-label="Alle Module" title="Alle Module">
         <LayoutGridIcon />
       </Link>

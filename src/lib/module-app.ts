@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { MODULE_APP_PARAM, MODULE_APP_VALUE } from "@/lib/app-mode";
 import { themeColors } from "@/lib/theme";
 import { moduleMeta } from "@/modules/meta";
 
@@ -33,7 +34,8 @@ export function moduleManifest(id: string): MetadataRoute.Manifest | null {
     short_name: meta.name,
     description: meta.description,
     lang: "de",
-    start_url: path,
+    // Tells the page it runs as the module's own app (lib/app-mode.ts).
+    start_url: `${path}?${MODULE_APP_PARAM}=${MODULE_APP_VALUE}`,
     scope: path,
     display: "standalone",
     background_color: "#f3f4f1",
