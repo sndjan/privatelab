@@ -7,6 +7,9 @@
 
 /* Set by sessionScript when the browser remembers a signed-in session. */
 @custom-variant signed-in (&:where([data-signed-in] *));
+/* Set by appModeScript (lib/app-mode.ts). */
+@custom-variant standalone (&:where([data-standalone] *));
+@custom-variant module-app (&:where([data-module-app] *));
 
 /* shadcn/ui theme. Colors follow the FIRE design: cool off-white ground, ink
    text, deep green as the brand accent. */
