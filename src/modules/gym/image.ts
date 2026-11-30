@@ -1,7 +1,7 @@
 // Browser only: scales a photo from the camera, the gallery or a screenshot
-// to at most 1600 px on the long side as JPEG, small enough to upload fast.
+// to at most 1280 px on the long side as JPEG, small enough to upload fast.
 
-const MAX_SIDE = 1600;
+const MAX_SIDE = 1280;
 
 const toBlob = (canvas: HTMLCanvasElement, quality: number) =>
   new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));

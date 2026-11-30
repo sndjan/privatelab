@@ -1,13 +1,13 @@
 "use client";
 
-import { PlaneIcon, SmartphoneIcon, ThermometerIcon, Trash2Icon } from "lucide-react";
+import { AlertCircleIcon, Loader2Icon, PencilIcon, PlaneIcon, RotateCcwIcon, SmartphoneIcon, ThermometerIcon, Trash2Icon, XIcon } from "lucide-react";
 import { Fragment, useState } from "react";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { deleteCheckin, deleteMessage, toggleReaction } from "./actions";
 import { dayOfTimestamp, formatTime, relativeDayLabel } from "./calc";
 import { colorOf, EMOJIS, type Checkin, type Emoji, type Member, type Message, type Reaction } from "./data";
-import { stablePhotoUrl, useChange, type GymData } from "./store";
+import { useChange, type GymData, type PendingStatus } from "./store";
 
 type Item =
   | { type: "checkin"; id: string; memberId: string; createdAt: string; checkin: Checkin }
@@ -16,7 +16,27 @@ type Item =
 // The chat: check-ins and messages in the order they were posted, grouped by
 // the day they were posted. Tapping one opens the reactions (and, for your
 // own, Löschen).
-export function Feed({ data, today, count }: { data: GymData; today: string; count: (checkin: Checkin) => string }) {
+type Pending = {
+  status: (id: string) => PendingStatus | null;
+  retry: (id: string) => void;
+  discard: (id: string) => void;
+};
+
+export function Feed({
+  data,
+  pending,
+  photoUrl,
+  today,
+  count,
+  onEdit,
+}: {
+  data: GymData;
+  pending: Pending;
+  photoUrl: (path: string | null) => string | null;
+  today: string;
+  count: (checkin: Checkin) => string;
+  onEdit: (checkin: Checkin) => void;
+}) {
   const [open, setOpen] = useState<string | null>(null);
   const change = useChange();
   const members = new Map(data.members.map((member) => [member.id, member]));
@@ -79,6 +99,7 @@ export function Feed({ data, today, count }: { data: GymData; today: string; cou
         const newDay = index === 0 || day !== days[index - 1];
         const showName = newDay || items[index - 1].memberId !== item.memberId;
         const mine = item.memberId === data.me.memberId;
+        const status = pending.status(item.id);
         const reactions = data.reactions.filter((reaction) =>
           item.type === "checkin" ? reaction.checkinId === item.id : reaction.messageId === item.id,
         );
@@ -97,18 +118,19 @@ export function Feed({ data, today, count }: { data: GymData; today: string; cou
               )}
               <button
                 type="button"
-                onClick={() => setOpen(open === item.id ? null : item.id)}
+                onClick={() => !status && setOpen(open === item.id ? null : item.id)}
                 aria-expanded={open === item.id}
                 aria-label={`${item.type === "checkin" ? "Eintrag" : "Nachricht"} von ${member.name}: reagieren`}
                 className="cursor-pointer text-left"
               >
                 {item.type === "checkin" ? (
-                  <CheckinCard checkin={item.checkin} member={member} mine={mine} today={today} count={count(item.checkin)} />
+                  <CheckinCard checkin={item.checkin} member={member} mine={mine} today={today} count={count(item.checkin)} url={photoUrl(item.checkin.photoPath)} saving={status === "saving"} />
                 ) : (
                   <span
                     className={cn(
                       "block rounded-2xl px-3 py-2 text-[15px] leading-snug whitespace-pre-wrap break-words",
                       mine ? "rounded-tr-sm bg-brand text-brand-foreground" : "rounded-tl-sm border bg-card",
+                      status === "saving" && "opacity-70",
                     )}
                   >
                     {item.message.body}
@@ -136,6 +158,19 @@ export function Feed({ data, today, count }: { data: GymData; today: string; cou
                         </button>
                       );
                     })}
+                  {mine && item.type === "checkin" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(null);
+                        onEdit(item.checkin);
+                      }}
+                      aria-label="Bearbeiten"
+                      className="ml-1 flex size-10 cursor-pointer items-center justify-center rounded-full text-background/80 hover:text-background"
+                    >
+                      <PencilIcon className="size-5" />
+                    </button>
+                  )}
                   {(mine || data.me.isAdmin) && (
                     <button
                       type="button"
@@ -149,10 +184,22 @@ export function Feed({ data, today, count }: { data: GymData; today: string; cou
                 </div>
               )}
 
+              {status === "failed" && (
+                <div className="flex items-center gap-1 text-xs text-destructive">
+                  <AlertCircleIcon className="size-4" /> Nicht gespeichert
+                  <button type="button" onClick={() => pending.retry(item.id)} className="ml-1 flex h-8 cursor-pointer items-center gap-1 rounded-full border px-2.5 font-medium text-foreground">
+                    <RotateCcwIcon className="size-3.5" /> Nochmal
+                  </button>
+                  <button type="button" onClick={() => pending.discard(item.id)} className="flex h-8 cursor-pointer items-center gap-1 rounded-full border px-2.5 font-medium text-foreground">
+                    <XIcon className="size-3.5" /> Verwerfen
+                  </button>
+                </div>
+              )}
+
               {reactions.length > 0 && <ReactionChips reactions={reactions} data={data} onToggle={(emoji) => react(item, emoji)} />}
 
               <span className="px-3 text-[11px] text-muted-foreground">
-                {item.type === "message" ? formatTime(item.createdAt) : checkinFootnote(item.checkin)}
+                {status === "saving" ? "wird gesendet …" : item.type === "message" ? formatTime(item.createdAt) : checkinFootnote(item.checkin)}
               </span>
             </li>
           </Fragment>
@@ -198,9 +245,24 @@ function ReactionChips({ reactions, data, onToggle }: { reactions: Reaction[]; d
   );
 }
 
-function CheckinCard({ checkin, member, mine, today, count }: { checkin: Checkin; member: Member; mine: boolean; today: string; count: string }) {
+function CheckinCard({
+  checkin,
+  member,
+  mine,
+  today,
+  count,
+  url,
+  saving,
+}: {
+  checkin: Checkin;
+  member: Member;
+  mine: boolean;
+  today: string;
+  count: string;
+  url: string | null;
+  saving: boolean;
+}) {
   const color = colorOf(member.color);
-  const url = stablePhotoUrl(checkin.photoPath, checkin.photoUrl);
   const forDay = checkin.day !== dayOfTimestamp(checkin.createdAt) ? relativeDayLabel(checkin.day, today) : null;
   const title = checkin.kind === "gym" ? "Gym" : checkin.kind === "joker" ? "Joker" : "Krank";
   return (
@@ -209,7 +271,7 @@ function CheckinCard({ checkin, member, mine, today, count }: { checkin: Checkin
         <span className="relative block aspect-[4/5] max-h-80 w-full bg-muted">
           {url ? (
             // eslint-disable-next-line @next/next/no-img-element -- signed storage URLs, no optimisation
-            <img src={url} alt={`Beweisfoto von ${member.name}`} loading="lazy" className="size-full object-cover" />
+            <img src={url} alt={`Beweisfoto von ${member.name}`} loading="lazy" decoding="async" className="size-full object-cover" />
           ) : (
             <span className="flex size-full items-center justify-center text-sm text-muted-foreground">
               <SmartphoneIcon className="mr-1 size-4" /> Foto lädt …
@@ -218,6 +280,11 @@ function CheckinCard({ checkin, member, mine, today, count }: { checkin: Checkin
           <Tag color={color.hex} on={color.on}>
             {count}
           </Tag>
+          {saving && (
+            <span className="absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-1 text-xs text-white">
+              <Loader2Icon className="size-3.5 animate-spin" /> lädt hoch
+            </span>
+          )}
         </span>
       ) : (
         <span className="relative flex h-24 w-full items-center justify-center" style={{ backgroundColor: color.soft, color: color.hex }}>

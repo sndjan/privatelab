@@ -5,17 +5,19 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useLayoutEffect, useRef, useState } from "react";
 import { Loading } from "@/components/loading";
 import { ViewLink as Link } from "@/lib/query/view-link";
-import { sendMessage } from "./actions";
 import { WeekBoard } from "./board";
 import { challengeWeeks, checkinsByMember, isActive, memberWeek, mondayOf, summarize, todayInGermany, weekOf } from "./calc";
 import { CheckinSheet } from "./checkin-sheet";
+import type { Checkin } from "./data";
 import { Feed } from "./feed";
 import { PlanView } from "./plan";
 import { SetupView } from "./setup";
 import { StatsView } from "./stats";
-import { useChange, useGymData, type GymData } from "./store";
+import { useGymView, useLiveUpdates, usePhotoUrls, usePostCheckin, useSendMessage, type GymData } from "./store";
 import { PATH } from "./ui";
 import { YearView } from "./year";
+
+type Pending = ReturnType<typeof useGymView>["pending"];
 
 export function GymApp() {
   return (
@@ -27,7 +29,8 @@ export function GymApp() {
 
 function Shell() {
   const searchParams = useSearchParams();
-  const data = useGymData();
+  const { data, pending } = useGymView();
+  useLiveUpdates();
   const view = searchParams.get("view");
   const today = todayInGermany();
 
@@ -48,10 +51,10 @@ function Shell() {
   if (view === "jahr") return <YearView data={data} today={today} />;
   if (view === "stats") return <StatsView data={data} today={today} />;
   if (view === "plan") return <PlanView data={data} today={today} />;
-  return <ChatView data={data} today={today} />;
+  return <ChatView data={data} pending={pending} today={today} />;
 }
 
-function ChatView({ data, today }: { data: GymData; today: string }) {
+function ChatView({ data, pending, today }: { data: GymData; pending: Pending; today: string }) {
   const settings = data.settings!;
   const weeks = challengeWeeks(settings);
   const byMember = checkinsByMember(data.checkins);
@@ -77,8 +80,19 @@ function ChatView({ data, today }: { data: GymData; today: string }) {
     return data.checkins.filter((other) => other.memberId === me.id && other.kind !== "sick" && other.day >= week.start && other.day <= week.end).length;
   };
 
-  const [sheet, setSheet] = useState<{ key: number; file: File | null } | null>(null);
+  const [sheet, setSheet] = useState<{ key: number; file: File | null; edit?: Checkin } | null>(null);
   const camera = useRef<HTMLInputElement>(null);
+  const post = usePostCheckin();
+  const photoUrl = usePhotoUrls(data.checkins.map((checkin) => checkin.photoPath).filter((path): path is string => Boolean(path)));
+
+  // A photo posts at once for today; only when today has an entry already
+  // the sheet asks which day it is for.
+  const quickPost = (file: File) => {
+    if (!me) return;
+    const taken = data.checkins.some((checkin) => checkin.memberId === me.id && checkin.day === today);
+    if (taken) return setSheet({ key: Date.now(), file });
+    post({ userId: data.me.userId, memberId: me.id, day: today, kind: "gym", note: "", file });
+  };
 
   // Open at the newest message, and follow new ones while at the bottom.
   const total = data.checkins.length + data.messages.length;
@@ -109,7 +123,7 @@ function ChatView({ data, today }: { data: GymData; today: string }) {
       </div>
 
       <div className="pt-2">
-        <Feed data={data} today={today} count={countLabel} />
+        <Feed data={data} pending={pending} photoUrl={photoUrl} today={today} count={countLabel} onEdit={(checkin) => setSheet({ key: Date.now(), file: null, edit: checkin })} />
       </div>
 
       {me ? (
@@ -142,10 +156,10 @@ function ChatView({ data, today }: { data: GymData; today: string }) {
               onChange={(event) => {
                 const file = event.target.files?.[0] ?? null;
                 event.target.value = "";
-                if (file) setSheet({ key: Date.now(), file });
+                if (file) quickPost(file);
               }}
             />
-            <Composer />
+            <Composer memberId={me.id} />
           </div>
         </div>
       ) : (
@@ -161,6 +175,8 @@ function ChatView({ data, today }: { data: GymData; today: string }) {
           settings={settings}
           today={today}
           initialFile={sheet.file}
+          edit={sheet.edit}
+          photoUrl={photoUrl}
           jokersLeft={jokersLeft}
           weekCount={weekCount}
           onClose={() => setSheet(null)}
@@ -184,23 +200,16 @@ function NavIcon({ href, label, icon: Icon }: { href: string; label: string; ico
 }
 
 // The message field: Enter sends, the text shows at once.
-function Composer() {
-  const change = useChange();
+function Composer({ memberId }: { memberId: string }) {
+  const sendMessage = useSendMessage();
   const [text, setText] = useState("");
-  const data = useGymData();
   const input = useRef<HTMLInputElement>(null);
 
   const send = () => {
     const body = text.trim();
-    if (!body || !data.me.memberId) return;
+    if (!body) return;
     setText("");
-    const memberId = data.me.memberId;
-    void change(
-      (current) => ({
-        messages: [...current.messages, { id: `new-${Date.now()}`, memberId, body, createdAt: new Date().toISOString() }],
-      }),
-      () => sendMessage(body),
-    );
+    sendMessage(memberId, body);
     requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" }));
     input.current?.focus();
   };

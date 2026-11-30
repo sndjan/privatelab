@@ -1,8 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { addDays, challengeWeeks, memberWeek, mondayOf, todayInGermany, WEEKDAY_NAMES, weekday, weekOf } from "./calc";
 import {
@@ -18,15 +16,18 @@ import {
   EMOJIS,
   isDate,
   isMonday,
+  isUuid,
   memberColumns,
   memberFromRow,
   memberToRow,
   PHOTO_BUCKET,
   settingsColumns,
   settingsFromRow,
+  type Checkin,
   type CheckinKind,
   type CheckinRow,
   type Emoji,
+  type Member,
   type MemberInput,
   type MemberRow,
   type Prefs,
@@ -37,18 +38,29 @@ import { pushToMembers } from "./push";
 
 // All writes go through the user's own Supabase client, so RLS decides:
 // members write their own check-ins, messages, reactions and plan, admins the
-// setup. Errors meant for the user come back as { error } (thrown messages
-// are hidden in production). Notifications go out after the response.
+// setup. The browser shows every change at once and refreshes its cache
+// itself, so the actions don't re-render the page (no revalidatePath) and
+// read as little as they can. New check-ins and messages get their id from
+// the browser, so the optimistic entry and the saved one are the same.
+// Errors meant for the user come back as { error } (thrown messages are
+// hidden in production). Notifications go out after the response.
 
-const PATH = "/m/gym";
 type Result = { error?: string };
+type Db = Awaited<ReturnType<typeof createClient>>;
+const NOT_MEMBER = { error: "Du bist noch nicht als Teilnehmer eingetragen." };
 
 async function session() {
-  const user = await getCurrentUser();
-  if (!user) throw new Error("Not signed in");
   const supabase = await createClient();
-  const { data } = await supabase.from("gym_members").select(memberColumns).eq("user_id", user.id).maybeSingle<MemberRow>();
-  return { user, supabase, member: data ? memberFromRow(data) : null };
+  const { data } = await supabase.auth.getClaims();
+  const userId = data?.claims?.sub;
+  if (!userId) throw new Error("Not signed in");
+  return { supabase, userId };
+}
+
+async function membership() {
+  const { supabase, userId } = await session();
+  const { data } = await supabase.from("gym_members").select(memberColumns).eq("user_id", userId).maybeSingle<MemberRow>();
+  return { supabase, userId, member: data ? memberFromRow(data) : null };
 }
 
 function check<T>({ data, error }: { data: T; error: { message: string } | null }): T {
@@ -56,18 +68,20 @@ function check<T>({ data, error }: { data: T; error: { message: string } | null 
   return data;
 }
 
-async function loadSettings(supabase: Awaited<ReturnType<typeof createClient>>): Promise<Settings> {
-  const { data } = await supabase.from("gym_settings").select(settingsColumns).single<SettingsRow>();
-  if (!data) throw new Error("No settings");
-  return settingsFromRow(data);
+async function context(supabase: Db, member: Member) {
+  const [{ data: settingsRow }, { data: rows }] = await Promise.all([
+    supabase.from("gym_settings").select(settingsColumns).single<SettingsRow>(),
+    supabase.from("gym_checkins").select(checkinColumns).eq("member_id", member.id),
+  ]);
+  if (!settingsRow) throw new Error("No settings");
+  return { settings: settingsFromRow(settingsRow), own: ((rows ?? []) as CheckinRow[]).map((row) => checkinFromRow(row, null)) };
 }
 
-// --- Check-ins ---------------------------------------------------------------
+type CheckinInput = { id?: unknown; day?: unknown; kind?: unknown; photoPath?: unknown; note?: unknown };
 
-export async function createCheckin(input: { day?: unknown; kind?: unknown; photoPath?: unknown; note?: unknown }): Promise<Result> {
-  const { user, supabase, member } = await session();
-  if (!member) return { error: "Du bist noch nicht als Teilnehmer eingetragen." };
-  const settings = await loadSettings(supabase);
+// Checks a new or changed check-in against the rules; `own` are the member's
+// other check-ins.
+function validate(input: CheckinInput, userId: string, member: Member, settings: Settings, own: Checkin[], wasJoker: boolean) {
   const today = todayInGermany();
   const kind = CHECKIN_KINDS.find((entry) => entry === input.kind);
   const day = input.day;
@@ -76,34 +90,56 @@ export async function createCheckin(input: { day?: unknown; kind?: unknown; phot
   if (day < settings.startDate || day > settings.endDate) return { error: "Der Tag liegt nicht in der Challenge." };
   const photoPath = typeof input.photoPath === "string" && input.photoPath ? input.photoPath : null;
   if (kind === "gym" && !photoPath) return { error: "Für Gym braucht es ein Foto." };
-  if (photoPath && !photoPath.startsWith(`${user.id}/`)) return { error: "Ungültiges Foto." };
-
-  const { data: rows } = await supabase.from("gym_checkins").select(checkinColumns).eq("member_id", member.id);
-  const own = ((rows ?? []) as CheckinRow[]).map((row) => checkinFromRow(row, null));
+  if (photoPath && !photoPath.startsWith(`${userId}/`)) return { error: "Ungültiges Foto." };
   if (own.some((checkin) => checkin.day === day)) return { error: `Für ${WEEKDAY_NAMES[weekday(day)]} ist schon etwas eingetragen.` };
-  if (kind === "joker") {
-    const used = member.jokersBefore + own.filter((checkin) => checkin.kind === "joker").length;
-    if (used >= settings.jokers) return { error: "Keine Joker mehr übrig." };
-  }
+  const jokersUsed = member.jokersBefore + own.filter((checkin) => checkin.kind === "joker").length;
+  if (kind === "joker" && !wasJoker && jokersUsed >= settings.jokers) return { error: "Keine Joker mehr übrig." };
+  return { kind, day, photoPath: kind === "gym" ? photoPath : null, note: cleanNote(input.note), today, jokersLeft: settings.jokers - jokersUsed - (kind === "joker" ? 1 : 0) };
+}
 
-  const { error } = await supabase.from("gym_checkins").insert({
-    member_id: member.id,
-    day,
-    kind,
-    photo_path: kind === "gym" ? photoPath : null,
-    note: cleanNote(input.note),
-  });
+// --- Check-ins ---------------------------------------------------------------
+
+export async function createCheckin(input: CheckinInput): Promise<Result> {
+  const { supabase, userId, member } = await membership();
+  if (!member) return NOT_MEMBER;
+  if (!isUuid(input.id)) return { error: "Ungültige Eingabe." };
+  const { settings, own } = await context(supabase, member);
+  if (own.some((checkin) => checkin.id === input.id)) return {};
+  const checked = validate(input, userId, member, settings, own, false);
+  if ("error" in checked) return checked;
+  const { kind, day, photoPath, note, today, jokersLeft } = checked;
+
+  const { error } = await supabase.from("gym_checkins").insert({ id: input.id, member_id: member.id, day, kind, photo_path: photoPath, note });
   if (error) return { error: error.code === "23505" ? "Für diesen Tag ist schon etwas eingetragen." : "Nicht gespeichert." };
-  if (kind !== "gym" && photoPath) await supabase.storage.from(PHOTO_BUCKET).remove([photoPath]);
 
-  const week = weekOf(challengeWeeks(settings), day);
-  const byDay = new Map(own.map((checkin) => [checkin.day, checkin]));
-  byDay.set(day, { id: "", memberId: member.id, day, kind, photoPath, photoUrl: null, note: null, createdAt: new Date().toISOString() });
-  const count = week ? memberWeek(member, week, byDay, settings, today).count : 0;
-  const jokersLeft = settings.jokers - member.jokersBefore - own.filter((checkin) => checkin.kind === "joker").length - (kind === "joker" ? 1 : 0);
+  const count = weekCount(member, settings, [...own, { id: input.id, memberId: member.id, day, kind, photoPath, photoUrl: null, note, createdAt: "" }], day, today);
   after(() => pushToMembers("notify_checkin", checkinMessage(member.name, kind, day, today, count, settings, jokersLeft), { except: member.id }));
-  revalidatePath(PATH);
   return {};
+}
+
+// Changes day, kind, note or photo of an own check-in. A replaced photo (or
+// the photo of a check-in that isn't gym any more) is deleted.
+export async function updateCheckin(input: CheckinInput): Promise<Result> {
+  const { supabase, userId, member } = await membership();
+  if (!member) return NOT_MEMBER;
+  const { settings, own } = await context(supabase, member);
+  const current = own.find((checkin) => checkin.id === input.id);
+  if (!current) return { error: "Eintrag nicht gefunden." };
+  const others = own.filter((checkin) => checkin.id !== current.id);
+  const checked = validate(input, userId, member, settings, others, current.kind === "joker");
+  if ("error" in checked) return checked;
+  const { kind, day, photoPath, note } = checked;
+
+  const { error } = await supabase.from("gym_checkins").update({ day, kind, photo_path: photoPath, note }).eq("id", current.id);
+  if (error) return { error: error.code === "23505" ? "Für diesen Tag ist schon etwas eingetragen." : "Nicht gespeichert." };
+  if (current.photoPath && current.photoPath !== photoPath) await supabase.storage.from(PHOTO_BUCKET).remove([current.photoPath]);
+  return {};
+}
+
+function weekCount(member: Member, settings: Settings, checkins: Checkin[], day: string, today: string) {
+  const week = weekOf(challengeWeeks(settings), day);
+  if (!week) return 0;
+  return memberWeek(member, week, new Map(checkins.map((checkin) => [checkin.day, checkin])), settings, today).count;
 }
 
 function checkinMessage(name: string, kind: CheckinKind, day: string, today: string, count: number, settings: Settings, jokersLeft: number) {
@@ -115,74 +151,70 @@ function checkinMessage(name: string, kind: CheckinKind, day: string, today: str
 
 export async function deleteCheckin(id: string): Promise<Result> {
   const { supabase } = await session();
-  const { data } = await supabase.from("gym_checkins").select("photo_path").eq("id", id).maybeSingle<{ photo_path: string | null }>();
-  const { error } = await supabase.from("gym_checkins").delete().eq("id", id);
+  const { data, error } = await supabase.from("gym_checkins").delete().eq("id", id).select("photo_path");
   if (error) return { error: "Nicht gelöscht." };
-  if (data?.photo_path) await supabase.storage.from(PHOTO_BUCKET).remove([data.photo_path]);
-  revalidatePath(PATH);
+  const paths = ((data ?? []) as { photo_path: string | null }[]).map((row) => row.photo_path).filter((path): path is string => Boolean(path));
+  if (paths.length > 0) await supabase.storage.from(PHOTO_BUCKET).remove(paths);
   return {};
 }
 
 // A photo uploaded for a check-in that wasn't saved.
 export async function discardPhoto(path: string) {
-  const { user, supabase } = await session();
-  if (typeof path !== "string" || !path.startsWith(`${user.id}/`)) return;
+  const { userId, supabase } = await session();
+  if (typeof path !== "string" || !path.startsWith(`${userId}/`)) return;
   await supabase.storage.from(PHOTO_BUCKET).remove([path]);
 }
 
 // --- Chat ---------------------------------------------------------------------
 
-export async function sendMessage(text: string): Promise<Result> {
-  const { supabase, member } = await session();
-  if (!member) return { error: "Du bist noch nicht als Teilnehmer eingetragen." };
+export async function sendMessage(id: string, text: string): Promise<Result> {
+  const { supabase, member } = await membership();
+  if (!member) return NOT_MEMBER;
+  if (!isUuid(id)) return { error: "Ungültige Eingabe." };
   const body = cleanBody(text);
   if (!body) return {};
-  const { error } = await supabase.from("gym_messages").insert({ member_id: member.id, body });
-  if (error) return { error: "Nicht gesendet." };
+  const { error } = await supabase.from("gym_messages").insert({ id, member_id: member.id, body });
+  if (error) return error.code === "23505" ? {} : { error: "Nicht gesendet." };
   after(() =>
     pushToMembers("notify_chat", { title: member.name, body: body.length > 160 ? `${body.slice(0, 157)}…` : body }, { except: member.id }),
   );
-  revalidatePath(PATH);
   return {};
 }
 
 export async function deleteMessage(id: string): Promise<Result> {
   const { supabase } = await session();
   const { error } = await supabase.from("gym_messages").delete().eq("id", id);
-  if (error) return { error: "Nicht gelöscht." };
-  revalidatePath(PATH);
-  return {};
+  return error ? { error: "Nicht gelöscht." } : {};
 }
 
 // Adds the reaction, or takes it back when it is there already.
 export async function toggleReaction(target: { checkinId?: string; messageId?: string }, emoji: string): Promise<Result> {
-  const { supabase, member } = await session();
-  if (!member) return { error: "Du bist noch nicht als Teilnehmer eingetragen." };
+  const { supabase, member } = await membership();
+  if (!member) return NOT_MEMBER;
   if (!EMOJIS.includes(emoji as Emoji)) return { error: "Ungültig." };
   const column = target.checkinId ? "checkin_id" : "message_id";
   const id = target.checkinId ?? target.messageId;
   if (typeof id !== "string") return { error: "Ungültig." };
 
-  const { data: existing } = await supabase
+  const { data: removed, error: deleteError } = await supabase
     .from("gym_reactions")
-    .select("id")
+    .delete()
     .eq(column, id)
     .eq("member_id", member.id)
     .eq("emoji", emoji)
-    .maybeSingle<{ id: string }>();
-  if (existing) {
-    check(await supabase.from("gym_reactions").delete().eq("id", existing.id));
-  } else {
-    const { error } = await supabase.from("gym_reactions").insert({ member_id: member.id, [column]: id, emoji });
-    if (error && error.code !== "23505") return { error: "Nicht gespeichert." };
+    .select("id");
+  if (deleteError) return { error: "Nicht gespeichert." };
+  if ((removed ?? []).length > 0) return {};
+
+  const { error } = await supabase.from("gym_reactions").insert({ member_id: member.id, [column]: id, emoji });
+  if (error && error.code !== "23505") return { error: "Nicht gespeichert." };
+  after(async () => {
     const table = target.checkinId ? "gym_checkins" : "gym_messages";
     const { data: owner } = await supabase.from(table).select("member_id").eq("id", id).maybeSingle<{ member_id: string }>();
-    if (owner && owner.member_id !== member.id) {
-      const what = target.checkinId ? "deinen Beweis" : "deine Nachricht";
-      after(() => pushToMembers("notify_chat", { title: `${member.name} hat mit ${emoji} reagiert`, body: `auf ${what}` }, { only: [owner.member_id] }));
-    }
-  }
-  revalidatePath(PATH);
+    if (!owner || owner.member_id === member.id) return;
+    const what = target.checkinId ? "deinen Beweis" : "deine Nachricht";
+    await pushToMembers("notify_chat", { title: `${member.name} hat mit ${emoji} reagiert`, body: `auf ${what}` }, { only: [owner.member_id] });
+  });
   return {};
 }
 
@@ -191,8 +223,8 @@ export async function toggleReaction(target: { checkinId?: string; messageId?: s
 // repeat: the days become the plan for every week (and this week's own plan
 // goes); otherwise they are the plan of that week only.
 export async function savePlan(input: { weekStart: string; days: unknown; repeat: boolean }): Promise<Result> {
-  const { supabase, member } = await session();
-  if (!member) return { error: "Du bist noch nicht als Teilnehmer eingetragen." };
+  const { supabase, member } = await membership();
+  if (!member) return NOT_MEMBER;
   if (!isDate(input.weekStart) || !isMonday(input.weekStart)) return { error: "Ungültige Woche." };
   const days = cleanDays(input.days);
   if (input.repeat) {
@@ -201,16 +233,14 @@ export async function savePlan(input: { weekStart: string; days: unknown; repeat
   } else {
     check(await supabase.from("gym_plan_weeks").upsert({ member_id: member.id, week_start: input.weekStart, days }));
   }
-  revalidatePath(PATH);
   return {};
 }
 
 export async function savePrefs(input: Partial<Record<keyof Omit<Prefs, "planDays">, unknown>>): Promise<Result> {
-  const { supabase, member } = await session();
-  if (!member) return { error: "Du bist noch nicht als Teilnehmer eingetragen." };
+  const { supabase, member } = await membership();
+  if (!member) return NOT_MEMBER;
   const row = cleanPrefsInput(input);
   check(await supabase.from("gym_prefs").upsert({ member_id: member.id, ...row, updated_at: new Date().toISOString() }));
-  revalidatePath(PATH);
   return {};
 }
 
@@ -232,15 +262,12 @@ export async function savePushSubscription(subscription: { endpoint: string; key
     p_auth: subscription.keys.auth,
     p_app_url: app.origin,
   });
-  if (error) return { error: "Nicht gespeichert." };
-  revalidatePath(PATH);
-  return {};
+  return error ? { error: "Nicht gespeichert." } : {};
 }
 
 export async function deletePushSubscription(endpoint: string): Promise<Result> {
   const { supabase } = await session();
   check(await supabase.from("gym_push_subscriptions").delete().eq("endpoint", endpoint));
-  revalidatePath(PATH);
   return {};
 }
 
@@ -266,9 +293,7 @@ export async function saveSettings(input: Partial<Record<keyof Settings, unknown
     prize_third: settings.prizeThird,
     tracked_from: settings.trackedFrom,
   });
-  if (error) return { error: "Nicht gespeichert." };
-  revalidatePath(PATH);
-  return {};
+  return error ? { error: "Nicht gespeichert." } : {};
 }
 
 export async function createMember(input: Partial<Record<keyof MemberInput, unknown>>): Promise<Result> {
@@ -283,9 +308,7 @@ export async function createMember(input: Partial<Record<keyof MemberInput, unkn
   const position = ((data?.[0]?.position as number | undefined) ?? -1) + 1;
   if (member.userId) await supabase.from("gym_members").update({ user_id: null }).eq("user_id", member.userId);
   const { error } = await supabase.from("gym_members").insert({ ...memberToRow(member), position });
-  if (error) return { error: "Nicht gespeichert." };
-  revalidatePath(PATH);
-  return {};
+  return error ? { error: "Nicht gespeichert." } : {};
 }
 
 export async function updateMember(id: string, input: Partial<Record<keyof MemberInput, unknown>>): Promise<Result> {
@@ -299,9 +322,7 @@ export async function updateMember(id: string, input: Partial<Record<keyof Membe
   // An account belongs to one member: linking moves it.
   if (member.userId) await supabase.from("gym_members").update({ user_id: null }).eq("user_id", member.userId).neq("id", id);
   const { error } = await supabase.from("gym_members").update(memberToRow(member)).eq("id", id);
-  if (error) return { error: "Nicht gespeichert." };
-  revalidatePath(PATH);
-  return {};
+  return error ? { error: "Nicht gespeichert." } : {};
 }
 
 export async function deleteMember(id: string): Promise<Result> {
@@ -311,7 +332,5 @@ export async function deleteMember(id: string): Promise<Result> {
   if (error) return { error: "Nicht gelöscht." };
   const paths = ((photos ?? []) as { photo_path: string }[]).map((row) => row.photo_path);
   if (paths.length > 0) await supabase.storage.from(PHOTO_BUCKET).remove(paths);
-  revalidatePath(PATH);
   return {};
 }
-
