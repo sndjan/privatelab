@@ -78,7 +78,7 @@ export function ArtPanel({
 }: {
   sheet: Sheet;
   slots: ArtSlot[];
-  onChange: (sheet: Sheet) => void;
+  onChange: (slot: ArtSlot, url: string | null) => void;
   title?: string;
   hint?: string;
 }) {
@@ -86,12 +86,7 @@ export function ArtPanel({
   const layout = sheetLayout(sheet);
   const aspect = layout.width / layout.height;
 
-  function set(slot: ArtSlot, url: string | null) {
-    const art = { ...sheet.art };
-    if (url) art[slot] = url;
-    else delete art[slot];
-    onChange({ ...sheet, art });
-  }
+  const set = onChange;
 
   return (
     <Panel>

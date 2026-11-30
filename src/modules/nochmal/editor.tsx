@@ -228,7 +228,20 @@ export function SheetEditor({ sheet, onChange }: { sheet: Sheet; onChange: (shee
       "flex h-11 cursor-pointer items-center gap-1.5 rounded-xl border-2 pr-2.5 pl-1.5 text-[13px] font-extrabold transition-colors",
       active ? "border-[#ff9a2e] bg-(--nm-chosen)" : "border-(--nm-line) bg-(--nm-field) hover:border-(--nm-line-hover)",
     );
-  const set = (patch: Partial<Sheet>) => commit({ ...sheet, ...patch });
+  // Applied to the latest sheet, so changes that land after an await (an
+  // upload) don't undo what happened meanwhile.
+  const set = (patch: Partial<Sheet>) => commit({ ...latest.current, ...patch });
+  const setArt = (slot: ArtSlot, url: string | null) => {
+    const art = { ...latest.current.art };
+    if (url) art[slot] = url;
+    else delete art[slot];
+    set({ art });
+  };
+  const setStickers = (update: Sheet["stickers"] | ((current: Sheet["stickers"]) => Sheet["stickers"])) => {
+    const stickers = typeof update === "function" ? update(latest.current.stickers) : update;
+    set({ stickers });
+    return stickers;
+  };
   // The own theme's slots: the box, heart and bomb only where the game has them.
   const sogut = sheet.variant === "sogut";
   const ownSlots: ArtSlot[] = [
@@ -403,7 +416,7 @@ export function SheetEditor({ sheet, onChange }: { sheet: Sheet; onChange: (shee
                 slots={ownSlots}
                 title="Eigenes Theme"
                 hint="Für jedes Symbol ein Foto hochladen und zuschneiden oder selbst zeichnen. Ohne Bild bleibt das Original-Symbol."
-                onChange={(next) => commit(next)}
+                onChange={setArt}
               />
             )}
             <ArtPanel
@@ -411,12 +424,12 @@ export function SheetEditor({ sheet, onChange }: { sheet: Sheet; onChange: (shee
               slots={["background"]}
               title="Hintergrund"
               hint="Ein eigenes Bild hinter den Kästchen, passt zu jedem Theme."
-              onChange={(next) => commit(next)}
+              onChange={setArt}
             />
           </>
         )}
 
-        {tab === "sticker" && <StickerPanel sheet={sheet} selected={sticker} onSelect={setSticker} onChange={(stickers) => set({ stickers })} />}
+        {tab === "sticker" && <StickerPanel sheet={sheet} selected={sticker} onSelect={setSticker} onChange={setStickers} />}
       </aside>
     </div>
   );

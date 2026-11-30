@@ -411,22 +411,40 @@ function SheetScreen({
   const [status, setStatus] = useState<"saved" | "pending" | "saving" | "error">("saved");
   const dirty = useRef(false);
   const latest = useRef({ sheet, name });
+  // Saves run one after another, so an older one never lands last.
+  const saving = useRef<Promise<void>>(Promise.resolve());
   useLayoutEffect(() => {
     latest.current = { sheet, name };
-  }, [sheet, name]);
+    if (!mine) return;
+    // Views switch in the browser from the query cache: keep this sheet and
+    // its card in the list up to date right away, so going back to the list
+    // and opening the sheet again shows the latest version (stickers,
+    // background), not the one loaded when it was first opened.
+    queryClient.setQueryData(dataQuery("nochmal", "sheet", { id }).queryKey, (entry) => (entry ? { ...entry, name, sheet } : entry));
+    queryClient.setQueryData(dataQuery("nochmal", "list").queryKey, (list) =>
+      list?.map((entry) => (entry.id === id ? { ...entry, name, sheet } : entry)),
+    );
+  }, [sheet, name, id, mine, queryClient]);
 
-  async function flush() {
-    if (!dirty.current) return;
+  function flush() {
+    if (!dirty.current) return saving.current;
     dirty.current = false;
     setStatus("saving");
-    try {
-      await saveSheet(id, latest.current.name, latest.current.sheet);
-      setStatus(dirty.current ? "pending" : "saved");
-      void queryClient.invalidateQueries({ queryKey: ["nochmal", "list"] });
-    } catch {
-      dirty.current = true;
-      setStatus("error");
-    }
+    const { sheet: data, name: title } = latest.current;
+    saving.current = saving.current.then(async () => {
+      try {
+        await saveSheet(id, title, data);
+        if (dirty.current) return;
+        setStatus("saved");
+        // The cached sheet is already current (see above); the list gets the
+        // new order and dates once nothing newer is waiting to be saved.
+        void queryClient.invalidateQueries({ queryKey: ["nochmal", "list"] });
+      } catch {
+        dirty.current = true;
+        setStatus("error");
+      }
+    });
+    return saving.current;
   }
 
   // Saves a moment after the last change, and right away when leaving.
