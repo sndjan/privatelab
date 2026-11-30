@@ -54,7 +54,9 @@ export function StickerPanel({
   sheet: Sheet;
   selected: number | null;
   onSelect: (index: number | null) => void;
-  onChange: (stickers: Sticker[]) => void;
+  // A list, or a change applied to the latest stickers (after an upload);
+  // returns the stickers now on the sheet.
+  onChange: (next: Sticker[] | ((current: Sticker[]) => Sticker[])) => Sticker[];
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -112,9 +114,8 @@ export function StickerPanel({
   async function add(files: FileList | null) {
     if (!files || files.length === 0) return;
     setBusy(true);
-    let next = [...stickers];
     try {
-      for (const file of Array.from(files).slice(0, MAX_STICKERS - next.length)) {
+      for (const file of Array.from(files).slice(0, MAX_STICKERS - stickers.length)) {
         const { blob, ratio } = await prepare(file);
         const form = new FormData();
         form.append("image", new File([blob], `sticker.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type }));
@@ -123,9 +124,8 @@ export function StickerPanel({
           toast.error(result.error);
           break;
         }
-        next = [...next, placed(result.url, ratio, next.length)];
-        onChange(next);
-        onSelect(next.length - 1);
+        const next = onChange((current) => (current.length >= MAX_STICKERS ? current : [...current, placed(result.url, ratio, current.length)]));
+        if (next.at(-1)?.url === result.url) onSelect(next.length - 1);
         if (share) await shareOne(result.url, ratio);
       }
     } catch {
