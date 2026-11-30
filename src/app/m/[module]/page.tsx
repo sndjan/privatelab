@@ -5,7 +5,16 @@ import { Loading } from "@/components/loading";
 import { getCurrentUser } from "@/lib/auth";
 import { getLiveModuleMeta, moduleAppIcon } from "@/lib/module-app";
 import { createClient } from "@/lib/supabase/server";
+import { moduleMeta } from "@/modules/meta";
 import { getModule } from "@/modules/registry";
+
+// Every live module is known at build time, so its metadata (above all the
+// manifest link) is part of the prerendered <head>. Without this the params
+// are runtime data, the metadata streams into <body> instead, and Chrome,
+// which only reads the manifest link from <head>, offers no install.
+export function generateStaticParams() {
+  return moduleMeta.filter((meta) => meta.status === "live").map((meta) => ({ module: meta.id }));
+}
 
 // Each module links its own manifest, so "Zum Startbildschirm hinzufügen"
 // on a module page installs that module as an app of its own.
