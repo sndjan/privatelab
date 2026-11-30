@@ -1,7 +1,7 @@
 // Server only. What the browser cache loads for the Gym Challenge (see
 // src/lib/query/data.ts). Every view reads the same data: the setup, all
-// members with their plans, every check-in (photos as signed URLs), the chat
-// and the reactions.
+// members with their plans, every check-in, the chat and the reactions; the
+// photo URLs come separately.
 import type { Loader } from "@/lib/query/loaders";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -28,8 +28,8 @@ import {
   type SettingsRow,
 } from "./data";
 
-// Signed photo URLs stay valid for a day; the browser keeps the first URL it
-// saw per photo, so refetching doesn't load the pictures again.
+// Photo URLs are signed in their own query (below), so the chat itself
+// loads fast and polling it doesn't sign every photo again.
 const PHOTO_URL_SECONDS = 24 * 3600;
 
 export const gymLoaders = {
@@ -47,12 +47,6 @@ export const gymLoaders = {
     ]);
 
     const checkinRows = (checkins.data ?? []) as CheckinRow[];
-    const paths = checkinRows.map((row) => row.photo_path).filter((path): path is string => Boolean(path));
-    const urls = new Map<string, string>();
-    if (paths.length > 0) {
-      const { data: signed } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(paths, PHOTO_URL_SECONDS);
-      for (const entry of signed ?? []) if (entry.path && entry.signedUrl) urls.set(entry.path, entry.signedUrl);
-    }
 
     const memberList = ((members.data ?? []) as MemberRow[]).map(memberFromRow);
     const prefsByMember: Record<string, Prefs> = {};
@@ -86,11 +80,25 @@ export const gymLoaders = {
         weekStart: row.week_start,
         days: [...row.days].sort(),
       })),
-      checkins: checkinRows.map((row) => checkinFromRow(row, row.photo_path ? (urls.get(row.photo_path) ?? null) : null)),
+      checkins: checkinRows.map((row) => checkinFromRow(row, null)),
       messages: ((messages.data ?? []) as MessageRow[]).map(messageFromRow),
       reactions: ((reactions.data ?? []) as ReactionRow[]).map(reactionFromRow),
       pushEndpoints: ((pushes.data ?? []) as { endpoint: string }[]).map((row) => row.endpoint),
       accounts,
     };
+  },
+
+  // Signed URLs of every photo, by storage path (valid for a day; the
+  // browser keeps them for 12 hours and asks again when a new photo shows up).
+  photos: async () => {
+    const supabase = await createClient();
+    const { data } = await supabase.from("gym_checkins").select("photo_path").not("photo_path", "is", null);
+    const paths = ((data ?? []) as { photo_path: string }[]).map((row) => row.photo_path);
+    const urls: Record<string, string> = {};
+    if (paths.length > 0) {
+      const { data: signed } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(paths, PHOTO_URL_SECONDS);
+      for (const entry of signed ?? []) if (entry.path && entry.signedUrl) urls[entry.path] = entry.signedUrl;
+    }
+    return urls;
   },
 } satisfies Record<string, Loader>;
