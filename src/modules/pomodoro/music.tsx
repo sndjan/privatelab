@@ -13,6 +13,8 @@ export const stations = [
   { id: "lofigirl", name: "Lofi Girl", video: "jfKfPfyJRdk" },
   { id: "synthwave", name: "Synthwave", video: "4xDzrJKXOOY" },
   { id: "sleep", name: "Chill", video: "28KRPhVzCus" },
+  // Lofi Girl x The Sims: an hour of Sims melodies as lofi.
+  { id: "sims", name: "Lofi Sims", video: "n2w3VdXRJjw" },
 ] as const;
 
 // The video id from a YouTube link (watch, youtu.be, live, embed, shorts) or an id.

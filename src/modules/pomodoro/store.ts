@@ -23,7 +23,15 @@ export type Music = {
   volume: number;
   // Quiet during breaks, back on with the next focus phase.
   pauseInBreaks: boolean;
+  // Show the video in the mini window, and how.
+  miniVideo: boolean;
+  miniLayout: MiniLayout;
 };
+
+// overlay: the time large over the video; corner: the video free, the time
+// small in a corner; top: the video as a strip above the usual timer.
+export const miniLayouts = ["overlay", "corner", "top"] as const;
+export type MiniLayout = (typeof miniLayouts)[number];
 
 export type Settings = {
   // Minutes.
@@ -55,7 +63,7 @@ export const defaultSettings: Settings = {
   drink: { on: false, every: 10, volume: 50 },
   remindersWithTimer: true,
   notify: false,
-  music: { station: "lofi", custom: "", volume: 40, pauseInBreaks: true },
+  music: { station: "lofi", custom: "", volume: 40, pauseInBreaks: true, miniVideo: false, miniLayout: "overlay" },
 };
 
 export type Timer = {
@@ -115,6 +123,8 @@ function parseMusic(value: unknown): Music {
     custom: typeof m.custom === "string" ? m.custom.slice(0, 300) : d.custom,
     volume: num(m.volume, 0, 100, d.volume),
     pauseInBreaks: typeof m.pauseInBreaks === "boolean" ? m.pauseInBreaks : d.pauseInBreaks,
+    miniVideo: typeof m.miniVideo === "boolean" ? m.miniVideo : d.miniVideo,
+    miniLayout: miniLayouts.includes(m.miniLayout as MiniLayout) ? (m.miniLayout as MiniLayout) : d.miniLayout,
   };
 }
 

@@ -10,10 +10,11 @@ import {
   PlayIcon,
   RotateCcwIcon,
   SkipForwardIcon,
+  VideoOffIcon,
   Volume2Icon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ import { notify, playBell, playDrink, playEyes, playEyesDone, playTick, ticker, 
 import {
   adjustTimer,
   clock,
+  miniLayouts,
   nextTimer,
   phaseNames,
   remaining,
@@ -34,6 +36,7 @@ import {
   settingsStore,
   timerStore,
   totalMs,
+  type MiniLayout,
   type Music,
   type Phase,
   type Reminder,
@@ -51,6 +54,16 @@ const DUCK_BEFORE_MS = 2_500;
 const DUCK_AFTER_MS = 3_500;
 const DUCK_LEVEL = 0.2;
 const RING = 2 * Math.PI * 140;
+const MINI_RING = 2 * Math.PI * 16;
+
+// The mini window's inner size: plain, with the video around the timer (16:9), or the video on top.
+const MINI_SIZE = { plain: { width: 320, height: 300 }, wide: { width: 480, height: 270 }, top: { width: 320, height: 400 } };
+const layoutNames: Record<MiniLayout, string> = { overlay: "Overlay", corner: "Ecke", top: "Oben" };
+const layoutHints: Record<MiniLayout, string> = {
+  overlay: "Die Zeit groß über dem Video, die Knöpfe erscheinen, wenn die Maus darüber ist.",
+  corner: "Das Video frei, die Zeit klein unten links.",
+  top: "Das Video als Streifen oben, darunter der Timer wie bisher.",
+};
 
 // The phase colors on the dark timer card.
 const phaseColor: Record<Phase, string> = { focus: "#ef6a4c", short: "#5cc398", long: "#7cb8e8" };
@@ -101,7 +114,14 @@ export function PomodoroApp() {
   const [drinkUntil, setDrinkUntil] = useState<number | null>(null);
   const [musicOn, setMusicOn] = useState(false);
   const [duckUntil, setDuckUntil] = useState(0);
-  const popout = usePopout();
+
+  const music = settings.music;
+  const video = stationVideo(music.station, music.custom);
+  // The window takes the video's shape while the music is on (in a held
+  // break too, so it does not jump at every phase).
+  const miniShape = !(musicOn && music.miniVideo && video !== null) ? "plain" : music.miniLayout === "top" ? "top" : "wide";
+  const miniSize = useMemo(() => MINI_SIZE[miniShape], [miniShape]);
+  const popout = usePopout(miniSize);
 
   const latest = useRef({ elapsed, look, drinkUntil, popoutOpen: false, lastTick: 0 });
   useEffect(() => {
@@ -275,8 +295,6 @@ export function PomodoroApp() {
   const endsAt = timer.running && timer.endsAt !== null ? timer.endsAt : null;
 
   // Music plays while switched on, but not in breaks if so set.
-  const music = settings.music;
-  const video = stationVideo(music.station, music.custom);
   const musicHeld = music.pauseInBreaks && timer.phase !== "focus";
   const musicPlaying = musicOn && !musicHeld && video !== null;
   // Quieter shortly before a reminder or the end of the phase, during the
@@ -296,6 +314,9 @@ export function PomodoroApp() {
     unlockSound();
     if (!(await popout.open())) toast.error("Das Mini-Fenster wurde blockiert. Erlaube Pop-ups für diese Seite.");
   };
+
+  // With the mini window open and the video on, the player moves there (one player only).
+  const miniVideo = popout.win && music.miniVideo && musicPlaying ? video : null;
 
   const nextLong = Math.ceil((timer.round + (timer.phase === "focus" ? 1 : 0)) / settings.longEvery) * settings.longEvery;
   const timerProps = { timer, settings, left, progress, endsAt, onToggle: toggle, onSkip: skip, onAdjust: adjust };
@@ -331,7 +352,16 @@ export function PomodoroApp() {
         <TimerCard {...timerProps} onSwitchPhase={switchPhase} onReset={reset} />
 
         <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-4">
-          <MusicCard music={music} volume={musicVolume} on={musicOn} playing={musicPlaying} held={musicOn && musicHeld} video={video} onToggle={() => setMusicOn((on) => !on)} />
+          <MusicCard
+            music={music}
+            volume={musicVolume}
+            on={musicOn}
+            playing={musicPlaying}
+            held={musicOn && musicHeld}
+            video={video}
+            inMini={miniVideo !== null}
+            onToggle={() => setMusicOn((on) => !on)}
+          />
           <RemindersCard settings={settings} timer={timer} elapsed={elapsed} looking={look !== null} />
           <TimesCard settings={settings} />
         </div>
@@ -339,7 +369,17 @@ export function PomodoroApp() {
 
       {popout.win &&
         createPortal(
-          <MiniTimer {...timerProps} look={lookNow} drinking={drinkUntil !== null} music={musicPlaying ? stationName(music.station) : null} onEndLook={endLook} onEndDrink={endDrink} />,
+          <MiniTimer
+            {...timerProps}
+            look={lookNow}
+            drinking={drinkUntil !== null}
+            music={musicPlaying ? stationName(music.station) : null}
+            video={miniVideo}
+            videoVolume={musicVolume}
+            layout={music.miniLayout}
+            onEndLook={endLook}
+            onEndDrink={endDrink}
+          />,
           popout.win.document.body,
         )}
     </div>
@@ -468,7 +508,7 @@ function PlayButton({ timer, onToggle, small }: { timer: Timer; onToggle: () => 
   );
 }
 
-function AdjustButton({ minutes, onAdjust, small }: { minutes: number; onAdjust: (minutes: number) => void; small?: boolean }) {
+function AdjustButton({ minutes, onAdjust, small, glass: onVideo }: { minutes: number; onAdjust: (minutes: number) => void; small?: boolean; glass?: boolean }) {
   return (
     <button
       type="button"
@@ -476,7 +516,8 @@ function AdjustButton({ minutes, onAdjust, small }: { minutes: number; onAdjust:
       title={minutes > 0 ? "Eine Minute mehr" : "Eine Minute weniger"}
       onClick={() => onAdjust(minutes)}
       className={cn(
-        "cursor-pointer rounded-[10px] border border-[#3a4741] font-semibold tabular-nums transition-colors hover:bg-white/5 focus-visible:ring-[3px] focus-visible:ring-white/30 focus-visible:outline-none",
+        "cursor-pointer rounded-[10px] border font-semibold tabular-nums transition-colors focus-visible:ring-[3px] focus-visible:ring-white/30 focus-visible:outline-none",
+        onVideo ? cn("border-white/25", glass) : "border-[#3a4741] hover:bg-white/5",
         small ? "h-9 min-w-11 text-[13px]" : "h-10 min-w-12 px-3 text-sm sm:min-w-14",
       )}
     >
@@ -485,22 +526,228 @@ function AdjustButton({ minutes, onAdjust, small }: { minutes: number; onAdjust:
   );
 }
 
-function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+function IconButton({ label, onClick, children, className }: { label: string; onClick: () => void; children: ReactNode; className?: string }) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="flex size-11 cursor-pointer items-center justify-center rounded-full text-[#b9c2bd] transition-colors hover:bg-white/5 hover:text-[#f3f4f1] focus-visible:ring-[3px] focus-visible:ring-white/30 focus-visible:outline-none"
+      className={cn(
+        "flex size-11 cursor-pointer items-center justify-center rounded-full text-[#b9c2bd] transition-colors hover:bg-white/5 hover:text-[#f3f4f1] focus-visible:ring-[3px] focus-visible:ring-white/30 focus-visible:outline-none",
+        className,
+      )}
     >
       {children}
     </button>
   );
 }
 
-// The mini window: fixed rows, so a reminder never moves the clock.
-function MiniTimer({
+type MiniProps = TimerProps & {
+  look: LookState;
+  drinking: boolean;
+  music: string | null;
+  // The video to show, or null for the plain timer.
+  video: string | null;
+  videoVolume: number;
+  layout: MiniLayout;
+  onEndLook: () => void;
+  onEndDrink: () => void;
+};
+
+const miniFont = { fontFamily: "var(--font-instrument-sans), system-ui, sans-serif" };
+const glass = "bg-[#16201c]/60 text-[#f3f4f1] hover:bg-[#16201c]/80";
+
+// The mini window: the plain timer, or the timer with the music's video.
+function MiniTimer(props: MiniProps) {
+  const { timer, look, video, videoVolume, layout } = props;
+  const color = look ? EYES_COLOR : phaseColor[timer.phase];
+  const style = { "--phase": color, ...miniFont } as CSSProperties;
+
+  if (video === null) {
+    return (
+      <div className="h-screen bg-[#16201c] text-[#f3f4f1] select-none" style={style}>
+        <MiniPanel {...props} />
+      </div>
+    );
+  }
+
+  if (layout === "top") {
+    return (
+      <div className="flex h-screen flex-col bg-[#16201c] text-[#f3f4f1] select-none" style={style}>
+        <div className="relative aspect-video w-full shrink-0 overflow-hidden bg-black">
+          <MiniVideo video={video} volume={videoVolume} blurred={false} />
+          <StationPill name={props.music} className="top-2.5 left-2.5" />
+        </div>
+        <MiniPanel {...props} compact className="min-h-0 flex-1" />
+      </div>
+    );
+  }
+
+  // Overlay and corner: the video fills the window, the timer lies on it.
+  return (
+    <div className="group relative h-screen overflow-hidden bg-[#16201c] text-[#f3f4f1] select-none" style={style}>
+      <MiniVideo video={video} volume={videoVolume} blurred={look !== null} cover />
+      {look ? (
+        <>
+          <div className="absolute inset-0 bg-[#0d161e]/60" />
+          <div className="absolute inset-0 grid grid-rows-[24px_1fr_6px_52px_28px] gap-2.5 px-[18px] py-4 [text-shadow:0_1px_10px_rgba(0,0,0,0.4)]">
+            <MiniLook {...props} look={look} track="bg-white/20" />
+          </div>
+        </>
+      ) : layout === "overlay" ? (
+        <VideoOverlay {...props} />
+      ) : (
+        <VideoCorner {...props} />
+      )}
+      {!look && props.drinking && (
+        <div className="absolute inset-x-0 top-3 flex justify-center">
+          <DrinkButton onClick={props.onEndDrink} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// The music's video, without its own controls: clicks go to the timer above it.
+// `cover` fills the window and crops the video, like a background.
+function MiniVideo({ video, volume, blurred, cover }: { video: string; volume: number; blurred: boolean; cover?: boolean }) {
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden bg-black">
+      <YoutubePlayer
+        video={video}
+        volume={volume}
+        className={cn(
+          "absolute border-0 transition-[filter,scale] duration-500",
+          cover
+            ? "top-1/2 left-1/2 h-[max(56.25vw,100vh)] w-[max(100vw,177.78vh)] -translate-x-1/2 -translate-y-1/2"
+            : "inset-0 size-full",
+          blurred && "scale-110 blur-md",
+        )}
+      />
+    </div>
+  );
+}
+
+function StationPill({ name, className }: { name: string | null; className?: string }) {
+  if (!name) return null;
+  return (
+    <span className={cn("absolute flex h-6 items-center gap-1.5 rounded-full bg-[#16201c]/70 px-2.5 text-[11px] text-[#d7ddd9]", className)}>
+      <span className="size-1.5 rounded-full bg-[#5cc398]" />
+      {name}
+    </span>
+  );
+}
+
+// Over the video: the time large in the middle; the controls show while the
+// mouse is over the window or a control has the keyboard's focus.
+function VideoOverlay({ timer, settings, left, progress, endsAt, music, onToggle, onSkip, onAdjust }: MiniProps) {
+  const show = "opacity-0 transition-opacity duration-200 group-focus-within:opacity-100 group-hover:opacity-100";
+  return (
+    <>
+      <div className="absolute inset-0 bg-black/40 transition-colors duration-200 group-focus-within:bg-black/60 group-hover:bg-black/60" />
+      <div className="absolute inset-0 grid grid-rows-[32px_1fr_44px] gap-1 px-4 pt-2.5 pb-4">
+        <div className={cn("flex items-center justify-between", show)}>
+          <RoundDots timer={timer} settings={settings} size="sm" />
+          <VideoOffButton />
+        </div>
+        <div className="flex min-h-0 flex-col items-center justify-center gap-1.5 [text-shadow:0_1px_12px_rgba(0,0,0,0.45)]">
+          <span className="text-xs font-semibold tracking-[0.06em] text-[var(--phase)] uppercase">{phaseNames[timer.phase]}</span>
+          <span className="text-[min(17vw,30vh)] leading-none font-semibold tracking-tight tabular-nums">{clock(left)}</span>
+          <span className="truncate text-xs text-[#d7ddd9]">{[miniStatus(timer, endsAt), music && `♪ ${music}`].filter(Boolean).join(" · ")}</span>
+        </div>
+        <div className={cn("flex items-center justify-center gap-2", show)}>
+          <AdjustButton minutes={-1} onAdjust={onAdjust} small glass />
+          <PlayButton timer={timer} onToggle={onToggle} small />
+          <IconButton label="Nächste Phase" onClick={onSkip} className={cn("size-10", glass)}>
+            <SkipForwardIcon className="size-[18px]" />
+          </IconButton>
+          <AdjustButton minutes={1} onAdjust={onAdjust} small glass />
+        </div>
+      </div>
+      <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
+        <div className="h-1 bg-[var(--phase)] transition-[width] duration-300" style={{ width: `${progress * 100}%` }} />
+      </div>
+    </>
+  );
+}
+
+// The video free, the time in a small tile in the corner; more controls show with the mouse.
+function VideoCorner({ timer, left, progress, music, onToggle, onSkip, onAdjust }: MiniProps) {
+  return (
+    <>
+      <div className="absolute bottom-3 left-3 flex items-center gap-3 rounded-2xl bg-[#16201c]/80 py-2 pr-3.5 pl-2 shadow-lg">
+        <div className="relative size-10">
+          <svg aria-hidden="true" viewBox="0 0 40 40" className="absolute inset-0 size-full -rotate-90">
+            <circle cx="20" cy="20" r="16" fill="none" stroke="#2c3832" strokeWidth="4" />
+            <circle
+              cx="20"
+              cy="20"
+              r="16"
+              fill="none"
+              stroke="var(--phase)"
+              opacity={progress > 0 ? 1 : 0}
+              strokeWidth="4"
+              strokeLinecap="round"
+              strokeDasharray={MINI_RING}
+              strokeDashoffset={MINI_RING * (1 - progress)}
+              className="transition-[stroke-dashoffset] duration-300"
+            />
+          </svg>
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-label={buttonLabel(timer)}
+            title={buttonLabel(timer)}
+            className="absolute inset-1.5 flex cursor-pointer items-center justify-center rounded-full hover:bg-white/10 focus-visible:ring-[3px] focus-visible:ring-white/40 focus-visible:outline-none"
+          >
+            {timer.running ? <PauseIcon className="size-3.5 fill-current" /> : <PlayIcon className="size-3.5 fill-current" />}
+          </button>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] font-semibold tracking-[0.06em] text-[var(--phase)] uppercase">{phaseNames[timer.phase]}</span>
+          <span className="text-[26px] leading-none font-semibold tabular-nums">{clock(left)}</span>
+        </div>
+      </div>
+      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-0 transition-opacity duration-200 group-focus-within:opacity-100 group-hover:opacity-100">
+        <AdjustButton minutes={-1} onAdjust={onAdjust} small glass />
+        <AdjustButton minutes={1} onAdjust={onAdjust} small glass />
+        <IconButton label="Nächste Phase" onClick={onSkip} className={cn("size-9", glass)}>
+          <SkipForwardIcon className="size-4" />
+        </IconButton>
+        <VideoOffButton />
+      </div>
+      <StationPill name={music} className="right-3 bottom-3" />
+    </>
+  );
+}
+
+function VideoOffButton() {
+  return (
+    <IconButton label="Video ausblenden" onClick={() => setMusic({ miniVideo: false })} className={cn("size-9", glass)}>
+      <VideoOffIcon className="size-4" />
+    </IconButton>
+  );
+}
+
+const miniStatus = (timer: Timer, endsAt: number | null) =>
+  endsAt !== null ? `fertig um ${timeOfDay(endsAt)}` : timer.started ? "pausiert" : "Leertaste startet";
+
+function DrinkButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex h-7 cursor-pointer items-center gap-1.5 justify-self-center rounded-full bg-[#1f3a4a] px-3 text-xs font-medium text-[#cfe6f5]"
+    >
+      <DropletIcon className="size-3.5" /> Schluck Wasser trinken · ok
+    </button>
+  );
+}
+
+// The plain mini timer: fixed rows, so a reminder never moves the clock.
+// `compact` is the smaller version below the video.
+function MiniPanel({
   timer,
   settings,
   left,
@@ -512,47 +759,30 @@ function MiniTimer({
   look,
   drinking,
   music,
+  video,
   onEndLook,
   onEndDrink,
-}: TimerProps & { look: LookState; drinking: boolean; music: string | null; onEndLook: () => void; onEndDrink: () => void }) {
-  const color = look ? EYES_COLOR : phaseColor[timer.phase];
+  compact,
+  className,
+}: MiniProps & { compact?: boolean; className?: string }) {
   return (
-    <div
-      className="grid h-screen grid-rows-[24px_1fr_6px_52px_28px] gap-2.5 bg-[#16201c] px-[18px] py-4 text-[#f3f4f1] select-none"
-      style={{ "--phase": color, fontFamily: "var(--font-instrument-sans), system-ui, sans-serif" } as CSSProperties}
-    >
+    <div className={cn("grid h-full gap-2.5 px-[18px] py-4", compact ? "grid-rows-[22px_1fr_6px_52px_24px] pt-3" : "grid-rows-[24px_1fr_6px_52px_28px]", className)}>
       {look ? (
-        <>
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold tracking-[0.06em] text-[var(--phase)] uppercase">20-20-20</span>
-            <span className="text-xs text-[#9aa39e] tabular-nums">
-              {phaseNames[timer.phase]} {clock(left)}
-            </span>
-          </div>
-          <div className="flex flex-col items-center justify-center gap-1 text-center">
-            <EyeIcon className="size-7 text-[var(--phase)]" />
-            <span className="text-lg font-semibold">{look.stage === "countdown" ? "Gleich in die Ferne schauen" : "In die Ferne schauen"}</span>
-            <span className="text-[13px] text-[#b9c2bd]">etwa 6 Meter weit, 20 Sekunden</span>
-          </div>
-          <div className="h-1.5 rounded-full bg-[#2c3832]">
-            <div className="h-1.5 rounded-full bg-[var(--phase)] transition-[width] duration-300" style={{ width: `${look.progress * 100}%` }} />
-          </div>
-          <div className="flex items-center justify-center text-[40px] font-semibold tabular-nums">{look.stage === "countdown" ? look.seconds : `${look.seconds} s`}</div>
-          <button
-            type="button"
-            onClick={onEndLook}
-            className="h-7 cursor-pointer justify-self-center rounded-full border border-[#3a4741] px-3 text-xs font-medium text-[#b9c2bd] hover:text-[#f3f4f1]"
-          >
-            Überspringen
-          </button>
-        </>
+        <MiniLook look={look} timer={timer} left={left} onEndLook={onEndLook} track="bg-[#2c3832]" />
       ) : (
         <>
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold tracking-[0.06em] text-[var(--phase)] uppercase">{phaseNames[timer.phase]}</span>
             <RoundDots timer={timer} settings={settings} size="sm" />
           </div>
-          <div className="flex items-center justify-center text-[min(24vw,34vh)] leading-none font-semibold tracking-tight tabular-nums">{clock(left)}</div>
+          <div
+            className={cn(
+              "flex items-center justify-center leading-none font-semibold tracking-tight tabular-nums",
+              compact ? "text-[min(18vw,15vh)]" : "text-[min(24vw,34vh)]",
+            )}
+          >
+            {clock(left)}
+          </div>
           <div className="h-1.5 rounded-full bg-[#2c3832]">
             <div className="h-1.5 rounded-full bg-[var(--phase)] transition-[width] duration-300" style={{ width: `${progress * 100}%` }} />
           </div>
@@ -565,23 +795,58 @@ function MiniTimer({
             <AdjustButton minutes={1} onAdjust={onAdjust} small />
           </div>
           {drinking ? (
-            <button
-              type="button"
-              onClick={onEndDrink}
-              className="flex h-7 cursor-pointer items-center gap-1.5 justify-self-center rounded-full bg-[#1f3a4a] px-3 text-xs font-medium text-[#cfe6f5]"
-            >
-              <DropletIcon className="size-3.5" /> Schluck Wasser trinken · ok
-            </button>
+            <DrinkButton onClick={onEndDrink} />
           ) : (
             <div className="flex items-center justify-center truncate text-xs text-[#9aa39e]">
-              {[endsAt !== null ? `fertig um ${timeOfDay(endsAt)}` : timer.started ? "pausiert" : "Leertaste startet", music && `♪ ${music}`]
-                .filter(Boolean)
-                .join(" · ")}
+              {/* Below the video the station is already shown on it. */}
+              {[miniStatus(timer, endsAt), !video && music && `♪ ${music}`].filter(Boolean).join(" · ")}
             </div>
           )}
         </>
       )}
     </div>
+  );
+}
+
+// The 20-20-20 break in the mini window: five rows, like the timer's.
+function MiniLook({
+  look,
+  timer,
+  left,
+  onEndLook,
+  track,
+}: {
+  look: NonNullable<LookState>;
+  timer: Timer;
+  left: number;
+  onEndLook: () => void;
+  track: string;
+}) {
+  return (
+    <>
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold tracking-[0.06em] text-[var(--phase)] uppercase">20-20-20</span>
+        <span className="text-xs text-[#d7ddd9] tabular-nums">
+          {phaseNames[timer.phase]} {clock(left)}
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-col items-center justify-center gap-1 text-center">
+        <EyeIcon className="size-7 text-[var(--phase)]" />
+        <span className="text-lg font-semibold">{look.stage === "countdown" ? "Gleich in die Ferne schauen" : "In die Ferne schauen"}</span>
+        <span className="text-[13px] text-[#d7ddd9]">etwa 6 Meter weit, 20 Sekunden</span>
+      </div>
+      <div className={cn("h-1.5 rounded-full", track)}>
+        <div className="h-1.5 rounded-full bg-[var(--phase)] transition-[width] duration-300" style={{ width: `${look.progress * 100}%` }} />
+      </div>
+      <div className="flex items-center justify-center text-[40px] font-semibold tabular-nums">{look.stage === "countdown" ? look.seconds : `${look.seconds} s`}</div>
+      <button
+        type="button"
+        onClick={onEndLook}
+        className="h-7 cursor-pointer justify-self-center rounded-full border border-[#3a4741] bg-[#16201c]/40 px-3 text-xs font-medium text-[#d7ddd9] hover:text-[#f3f4f1]"
+      >
+        Überspringen
+      </button>
+    </>
   );
 }
 
@@ -625,8 +890,32 @@ function Panel({ title, action, children, className }: { title: string; action?:
   );
 }
 
-function MusicCard({ music, volume, on, playing, held, video, onToggle }: { music: Music; volume: number; on: boolean; playing: boolean; held: boolean; video: string | null; onToggle: () => void }) {
-  const status = !on ? "aus" : video === null ? "kein gültiger YouTube-Link" : held ? "pausiert bis zum nächsten Fokus" : `läuft · ${stationName(music.station)}`;
+function MusicCard({
+  music,
+  volume,
+  on,
+  playing,
+  held,
+  video,
+  inMini,
+  onToggle,
+}: {
+  music: Music;
+  volume: number;
+  on: boolean;
+  playing: boolean;
+  held: boolean;
+  video: string | null;
+  inMini: boolean;
+  onToggle: () => void;
+}) {
+  const status = !on
+    ? "aus"
+    : video === null
+      ? "kein gültiger YouTube-Link"
+      : held
+        ? "pausiert bis zum nächsten Fokus"
+        : `läuft${inMini ? " im Mini-Fenster" : ""} · ${stationName(music.station)}`;
   return (
     <Panel
       title="Lo-Fi"
@@ -673,7 +962,37 @@ function MusicCard({ music, volume, on, playing, held, video, onToggle }: { musi
       )}
       <VolumeSlider label="Lautstärke Musik" value={music.volume} onChange={(volume) => setMusic({ volume })} />
       <SwitchRow label="In den Pausen anhalten" checked={music.pauseInBreaks} onChange={(pauseInBreaks) => setMusic({ pauseInBreaks })} />
-      {playing && video && <YoutubePlayer video={video} volume={volume} className="aspect-video w-full rounded-xl border-0 bg-black" />}
+      <div className="space-y-3 border-t pt-4">
+        <SwitchRow
+          label="Video im Mini-Fenster"
+          hint="Zeigt das Video des Senders hinter dem Timer im Mini-Fenster."
+          checked={music.miniVideo}
+          onChange={(miniVideo) => setMusic({ miniVideo })}
+        />
+        {music.miniVideo && (
+          <>
+            <div role="radiogroup" aria-label="Darstellung im Mini-Fenster" className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
+              {miniLayouts.map((layout) => (
+                <button
+                  key={layout}
+                  type="button"
+                  role="radio"
+                  aria-checked={music.miniLayout === layout}
+                  onClick={() => setMusic({ miniLayout: layout })}
+                  className={cn(
+                    "h-9 cursor-pointer rounded-lg text-[13px] font-medium transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+                    music.miniLayout === layout ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {layoutNames[layout]}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">{layoutHints[music.miniLayout]}</p>
+          </>
+        )}
+      </div>
+      {playing && video && !inMini && <YoutubePlayer video={video} volume={volume} className="aspect-video w-full rounded-xl border-0 bg-black" />}
     </Panel>
   );
 }
