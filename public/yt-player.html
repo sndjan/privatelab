@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Lo-Fi-Musik</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<script>
+// The Pomodoro's YouTube player, on a page of this site. YouTube refuses to
+// play (error 153) in a frame whose page has no address to send as the
+// referrer, like the mini window (an empty about:blank page). Framed from
+// here, the player always has this site as its referrer. Commands from the
+// Pomodoro page (same origin) are passed on to the player.
+(function () {
+  var id = new URLSearchParams(location.search).get("v") || "";
+  if (!/^[\w-]{11}$/.test(id)) return;
+  var yt = "https://www.youtube.com";
+  var frame = document.createElement("iframe");
+  frame.title = "Lo-Fi-Musik";
+  frame.allow = "autoplay; encrypted-media; picture-in-picture";
+  frame.referrerPolicy = "strict-origin-when-cross-origin";
+  frame.src = yt + "/embed/" + id + "?autoplay=1&enablejsapi=1&playsinline=1&rel=0&controls=0&loop=1&playlist=" + id + "&origin=" + encodeURIComponent(location.origin);
+  document.body.appendChild(frame);
+
+  var loaded = false;
+  var last = null;
+  var send = function (message) {
+    frame.contentWindow.postMessage(message, yt);
+  };
+  frame.addEventListener("load", function () {
+    loaded = true;
+    send(JSON.stringify({ event: "listening", id: 1 }));
+    if (last !== null) send(last);
+  });
+  window.addEventListener("message", function (event) {
+    // From this site only (the main tab posts for the mini window too).
+    if (event.origin !== location.origin || event.source === frame.contentWindow || typeof event.data !== "string") return;
+    last = event.data;
+    if (loaded) send(event.data);
+  });
+})();
+</script>
+</body>
+</html>

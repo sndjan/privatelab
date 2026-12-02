@@ -20,6 +20,12 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // The Pomodoro's YouTube player page, framed by this site's own pages
+        // (and its mini window). Last, so it wins over DENY above.
+        source: "/yt-player.html",
+        headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }],
+      },
+      {
         source: "/sw.js",
         headers: [
           { key: "Content-Type", value: "application/javascript; charset=utf-8" },
