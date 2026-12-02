@@ -5,7 +5,8 @@ import { NextResponse, type NextRequest } from "next/server";
 // themselves; /w/<token> is the public share page of a wishlist and
 // /k/<code> a crossword opened by its secret link. /api/sport/notify and
 // /api/gym/notify are called by pg_cron jobs and check their own shared secret.
-const PUBLIC_PATHS = ["/", "/login", "/auth", "/m", "/offline", "/w", "/k", "/api/sport/notify", "/api/gym/notify"];
+// /yt-player.html is the static frame around the Pomodoro's YouTube player.
+const PUBLIC_PATHS = ["/", "/login", "/auth", "/m", "/offline", "/w", "/k", "/api/sport/notify", "/api/gym/notify", "/yt-player.html"];
 
 function isPublic(pathname: string) {
   return PUBLIC_PATHS.some(

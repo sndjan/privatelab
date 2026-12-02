@@ -34,8 +34,10 @@ export function stationName(station: string) {
   return station === "custom" ? "Eigener Link" : (stations.find((s) => s.id === station)?.name ?? stations[0].name);
 }
 
+// The player is framed by /yt-player.html on this site (see there), which
+// passes the commands on; so they only go to this origin.
 function command(frame: HTMLIFrameElement | null, func: string, args: unknown[] = []) {
-  frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "*");
+  frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), location.origin);
 }
 
 // The player itself. Rendered only while music should be heard.
@@ -68,11 +70,10 @@ export function YoutubePlayer({ video, volume, className }: { video: string; vol
     return () => clearInterval(fade);
   }, [volume]);
 
-  // The player takes commands only once it has loaded: say hello and set
-  // the volume a few times while it starts up.
+  // The player takes commands only once it has loaded: set the volume a
+  // few times while it starts up.
   const onLoad = () => {
     const el = frame.current;
-    el?.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: 1 }), "*");
     for (const delay of [0, 500, 1500, 3000, 6000]) {
       setTimeout(() => command(el, "setVolume", [volumeRef.current]), delay);
     }
@@ -83,7 +84,7 @@ export function YoutubePlayer({ video, volume, className }: { video: string; vol
       ref={frame}
       key={video}
       title="Lo-Fi-Musik"
-      src={`https://www.youtube.com/embed/${video}?autoplay=1&enablejsapi=1&playsinline=1&rel=0&controls=0&loop=1&playlist=${video}`}
+      src={`${location.origin}/yt-player.html?v=${video}`}
       allow="autoplay; encrypted-media; picture-in-picture"
       referrerPolicy="strict-origin-when-cross-origin"
       onLoad={onLoad}
