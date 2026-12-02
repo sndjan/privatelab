@@ -10,23 +10,22 @@ import { useCallback, useEffect, useState } from "react";
 
 type DocumentPip = { requestWindow(options: { width: number; height: number }): Promise<Window> };
 
-const WIDTH = 320;
-const HEIGHT = 300;
+export type Size = { width: number; height: number };
 
-async function openWindow(): Promise<Window | null> {
+async function openWindow({ width, height }: Size): Promise<Window | null> {
   let win: Window | null = null;
   const pip = (window as Window & { documentPictureInPicture?: DocumentPip }).documentPictureInPicture;
   if (pip) {
     try {
-      win = await pip.requestWindow({ width: WIDTH, height: HEIGHT });
+      win = await pip.requestWindow({ width, height });
     } catch {
       win = null;
     }
   }
   if (!win) {
-    const left = Math.max(0, window.screenX + window.outerWidth - WIDTH - 40);
+    const left = Math.max(0, window.screenX + window.outerWidth - width - 40);
     const top = Math.max(0, window.screenY + 80);
-    win = window.open("", "pomodoro-mini", `popup=yes,width=${WIDTH},height=${HEIGHT},left=${left},top=${top}`);
+    win = window.open("", "pomodoro-mini", `popup=yes,width=${width},height=${height},left=${left},top=${top}`);
     if (!win) return null;
     win.document.open();
     win.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Pomodoro</title></head><body></body></html>');
@@ -60,7 +59,10 @@ function copyLook(target: Document) {
   target.body.className = `${document.body.className} bg-background text-foreground antialiased`;
 }
 
-export function usePopout() {
+// `size` is the inner size the window opens with, and grows or shrinks to
+// when it changes (the video on or off). The browser may refuse to resize a
+// window without a click in it; the mini window's layout fits any size.
+export function usePopout(size: Size) {
   const [win, setWin] = useState<Window | null>(null);
 
   const open = useCallback(async () => {
@@ -68,10 +70,18 @@ export function usePopout() {
       win.focus();
       return true;
     }
-    const opened = await openWindow();
+    const opened = await openWindow(size);
     setWin(opened);
     return Boolean(opened);
-  }, [win]);
+  }, [win, size]);
+
+  const { width, height } = size;
+  useEffect(() => {
+    if (!win || win.closed) return;
+    try {
+      win.resizeTo(width + win.outerWidth - win.innerWidth, height + win.outerHeight - win.innerHeight);
+    } catch {}
+  }, [win, width, height]);
 
   const close = useCallback(() => {
     win?.close();
