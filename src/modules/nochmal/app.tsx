@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { ChevronLeftIcon, CopyIcon, DicesIcon, PrinterIcon, Trash2Icon } from "lucide-react";
+import { ChevronLeftIcon, CopyIcon, DicesIcon, FileDownIcon, PrinterIcon, Trash2Icon } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -27,6 +27,8 @@ import {
 import { SheetEditor } from "./editor";
 import type { SheetEntry } from "./loaders";
 import { perPageOptions, printPages, PrintSheets, type PerPage } from "./print";
+import { downloadPrintShopPdf, printShop, printShopBox, printShopSize } from "./print-shop";
+import { fontVariables } from "./fonts";
 import { SheetSvg } from "./sheet-svg";
 import { BigButton, Choice, display, Heading, Logo, Muted, Panel, Segmented, SmallButton, Stepper, Table, TextField } from "./ui";
 
@@ -592,6 +594,7 @@ function SheetScreen({
                   <PrinterIcon /> Drucken
                 </BigButton>
               </Panel>
+              <PrintShopPanel sheet={sheet} name={name} />
               <div className="min-w-0 flex-[999_1_520px] rounded-[26px] border border-(--nm-stage-line) bg-(image:--nm-stage) p-6 sm:p-8">
                 <SheetSvg sheet={sheet} title={name} className="block h-auto w-full -rotate-1 drop-shadow-[0_24px_40px_var(--nm-shadow)]" />
               </div>
@@ -601,6 +604,45 @@ function SheetScreen({
       </Table>
       <PrintSheets sheet={sheet} name={name} perPage={perPage} copies={copies} />
     </>
+  );
+}
+
+// For a print shop (e.g. a glued A5 pad): one PDF page in the data format
+// with bleed, ready to upload.
+function PrintShopPanel({ sheet, name }: { sheet: Sheet; name: string }) {
+  const svg = useRef<SVGSVGElement>(null);
+  const [busy, setBusy] = useState(false);
+  const bleed = useMemo(() => printShopBox(sheet), [sheet]);
+
+  async function download() {
+    if (!svg.current) return;
+    setBusy(true);
+    try {
+      const file = (name.trim() || "Noch mal").replace(/[^\p{L}\p{N} _-]+/gu, "").trim().replaceAll(" ", "-");
+      await downloadPrintShopPdf(svg.current, `${file}-Druckerei-A5.pdf`);
+    } catch (error) {
+      console.error(error);
+      toast.error("PDF konnte nicht erstellt werden");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Panel className="flex max-w-[440px] flex-[1_1_340px] flex-col gap-4">
+      <Heading>Für die Druckerei</Heading>
+      <Muted className="font-semibold leading-relaxed">
+        PDF für einen Block (DIN A5 quer): {printShopSize.w} × {printShopSize.h} mm mit {printShop.bleed} mm Beschnitt, Endformat{" "}
+        {printShop.trim.w} × {printShop.trim.h} mm, {printShop.safety} mm Sicherheitsabstand, {printShop.dpi} dpi. Eine Seite – die Druckerei
+        druckt sie so oft, wie der Block Blätter hat.
+      </Muted>
+      <BigButton tone="white" onClick={download} disabled={busy}>
+        <FileDownIcon /> {busy ? "Wird erstellt …" : "Druck-PDF speichern"}
+      </BigButton>
+      <div className={cn(fontVariables, "hidden")}>
+        <SheetSvg svgRef={svg} sheet={sheet} title={name} bleed={bleed} />
+      </div>
+    </Panel>
   );
 }
 

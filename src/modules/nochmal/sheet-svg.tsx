@@ -103,6 +103,7 @@ export function SheetSvg({
   onRowBonusDown,
   onStickerDown,
   selectedSticker,
+  bleed,
   ...props
 }: {
   sheet: Sheet;
@@ -120,6 +121,9 @@ export function SheetSvg({
   // Editing: the chosen sticker gets a dashed frame on top to drag it by.
   onStickerDown?: (index: number, event: PointerEvent) => void;
   selectedSticker?: number | null;
+  // Print shop: the card (colour and background picture) fills this larger
+  // box with square corners instead, so it runs over the cut edge.
+  bleed?: { x: number; y: number; width: number; height: number };
 } & SVGProps<SVGSVGElement>) {
   const theme = themes[sheet.variant];
   const L = sheetLayout(sheet);
@@ -135,33 +139,35 @@ export function SheetSvg({
   const at = (col: number) => L.gridX + col * U + (U - T) / 2;
   const startX = L.gridX + sheet.start * U;
   const panelRight = L.panelX + L.panelW;
+  const box = bleed ?? { x: 0, y: 0, width: L.width, height: L.height };
+  const rx = bleed ? 0 : 7;
 
   return (
-    <svg ref={svgRef} viewBox={`0 0 ${L.width} ${L.height}`} xmlns="http://www.w3.org/2000/svg" fontFamily={display} {...props}>
-      <rect x={0} y={0} width={L.width} height={L.height} rx={7} fill={theme.card} />
+    <svg ref={svgRef} viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`} xmlns="http://www.w3.org/2000/svg" fontFamily={display} {...props}>
+      <rect x={box.x} y={box.y} width={box.width} height={box.height} rx={rx} fill={theme.card} />
       {art.background && (
         <>
           <clipPath id={clipId}>
-            <rect x={0} y={0} width={L.width} height={L.height} rx={7} />
+            <rect x={box.x} y={box.y} width={box.width} height={box.height} rx={rx} />
           </clipPath>
           <image
             href={art.background}
-            x={0}
-            y={0}
-            width={L.width}
-            height={L.height}
+            x={box.x}
+            y={box.y}
+            width={box.width}
+            height={box.height}
             preserveAspectRatio="xMidYMid slice"
             clipPath={`url(#${clipId})`}
             pointerEvents="none"
           />
           {/* A veil of the card colour keeps the labels readable on busy pictures. */}
-          <rect x={0} y={0} width={L.width} height={L.height} rx={7} fill={theme.card} fillOpacity={0.25} pointerEvents="none" />
+          <rect x={box.x} y={box.y} width={box.width} height={box.height} rx={rx} fill={theme.card} fillOpacity={0.25} pointerEvents="none" />
         </>
       )}
 
       {/* Stickers behind the sheet (cut off at the card's round edge). */}
       <clipPath id={`${clipId}-card`}>
-        <rect x={0} y={0} width={L.width} height={L.height} rx={7} />
+        <rect x={box.x} y={box.y} width={box.width} height={box.height} rx={rx} />
       </clipPath>
       <Stickers stickers={sheet.stickers} front={false} clip={`${clipId}-card`} />
 
