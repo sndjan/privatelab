@@ -94,7 +94,6 @@ export function sheetLayout(sheet: Sheet) {
 
 export function SheetSvg({
   sheet,
-  title,
   svgRef,
   highlight,
   onCellDown,
@@ -107,7 +106,6 @@ export function SheetSvg({
   ...props
 }: {
   sheet: Sheet;
-  title?: string;
   svgRef?: Ref<SVGSVGElement>;
   // Boxes to outline (e.g. a block that is too big).
   highlight?: Set<number>;
@@ -504,11 +502,6 @@ export function SheetSvg({
         <StickerHandle sticker={sheet.stickers[selectedSticker]} onPointerDown={(event) => onStickerDown(selectedSticker, event)} />
       )}
 
-      {title && (
-        <text x={L.width - L.pad} y={L.height - 2.2} fontSize={2.6} fill={theme.label} fillOpacity={0.7} textAnchor="end" fontFamily="system-ui, sans-serif">
-          {title}
-        </text>
-      )}
     </svg>
   );
 }
