@@ -24,7 +24,7 @@ export function printPages(perPage: PerPage, copies: number) {
 // The sheets for all players, only printed (hidden on screen). Everyone plays
 // on the same layout, so it is the same sheet over and over; dashed lines
 // show where to cut.
-export function PrintSheets({ sheet, name, perPage, copies }: { sheet: Sheet; name: string; perPage: PerPage; copies: number }) {
+export function PrintSheets({ sheet, perPage, copies }: { sheet: Sheet; perPage: PerPage; copies: number }) {
   const option = perPageOptions.find((entry) => entry.id === perPage)!;
   const paper = papers[option.paper];
   const pageW = (option.landscape ? paper.h : paper.w) - 2 * margin;
@@ -58,7 +58,7 @@ export function PrintSheets({ sheet, name, perPage, copies }: { sheet: Sheet; na
                 boxSizing: "border-box",
               }}
             >
-              <SheetSvg sheet={sheet} title={name} style={{ display: "block", width: "100%", height: "100%" }} />
+              <SheetSvg sheet={sheet} style={{ display: "block", width: "100%", height: "100%" }} />
             </div>
           ))}
         </div>

@@ -596,13 +596,13 @@ function SheetScreen({
               </Panel>
               <PrintShopPanel sheet={sheet} name={name} />
               <div className="min-w-0 flex-[999_1_520px] rounded-[26px] border border-(--nm-stage-line) bg-(image:--nm-stage) p-6 sm:p-8">
-                <SheetSvg sheet={sheet} title={name} className="block h-auto w-full -rotate-1 drop-shadow-[0_24px_40px_var(--nm-shadow)]" />
+                <SheetSvg sheet={sheet} className="block h-auto w-full -rotate-1 drop-shadow-[0_24px_40px_var(--nm-shadow)]" />
               </div>
             </div>
           )}
         </div>
       </Table>
-      <PrintSheets sheet={sheet} name={name} perPage={perPage} copies={copies} />
+      <PrintSheets sheet={sheet} perPage={perPage} copies={copies} />
     </>
   );
 }
@@ -640,7 +640,7 @@ function PrintShopPanel({ sheet, name }: { sheet: Sheet; name: string }) {
         <FileDownIcon /> {busy ? "Wird erstellt …" : "Druck-PDF speichern"}
       </BigButton>
       <div className={cn(fontVariables, "hidden")}>
-        <SheetSvg svgRef={svg} sheet={sheet} title={name} bleed={bleed} />
+        <SheetSvg svgRef={svg} sheet={sheet} bleed={bleed} />
       </div>
     </Panel>
   );
