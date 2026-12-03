@@ -56,6 +56,9 @@ export type Sheet = {
   outlines: boolean;
   // The boxes for the final score at the bottom.
   scoring: boolean;
+  // A box for the player's name and one for the date (day.month) right
+  // under TOTAL; can be switched off.
+  nameDate: boolean;
   // The rows of boxes under the columns, top to bottom (points first and
   // later, the heart row, empty boxes to write in); each can leave out
   // single columns.
@@ -623,6 +626,7 @@ function variantParts(variant: Variant, rows: number, start: number) {
     chips: variant.chips,
     outlines: variant.kids,
     scoring: variant.scoring,
+    nameDate: true,
     lanes: defaultLanes(variant.rows, start),
     theme: "original" as ThemeId,
     stickers: [] as Sticker[],
@@ -680,6 +684,7 @@ export function emptySheet(cols: number, rows: number): Sheet {
     icons: [],
     outlines: false,
     scoring: true,
+    nameDate: true,
     lanes: defaultLanes(false, start),
     theme: "original",
     stickers: [],
@@ -852,6 +857,7 @@ export function cleanSheet(input: unknown): Sheet {
     icons,
     outlines: raw.outlines === true,
     scoring: raw.scoring !== false,
+    nameDate: raw.nameDate !== false,
     lanes: cleanLanes(raw.lanes, cols, rawRows.length > 0, start),
     theme: cleanTheme(raw),
     stickers: cleanStickers(raw.stickers),

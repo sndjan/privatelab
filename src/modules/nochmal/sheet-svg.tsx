@@ -85,7 +85,7 @@ export function sheetLayout(sheet: Sheet) {
   const scoreRows = scoreLines(sheet);
   const bonusY = gridY;
   const scoreY = bonusY + colors.length * 8.8 + 4;
-  const panelBottom = sheet.scoring ? scoreY + scoreRows.length * 9.4 + 12 : scoreY + 6 + Math.ceil(sheet.chips / 3) * 10;
+  const panelBottom = sheet.scoring ? scoreY + scoreRows.length * 9.4 + (sheet.nameDate ? 21.4 : 12) :scoreY + 6 + Math.ceil(sheet.chips / 3) * 10;
   const leftBottom = so ? gridY + gridH + 1.4 + sheet.hearts * 10 : 0;
 
   const height = Math.max(y, panelBottom, leftBottom) + pad;
@@ -473,6 +473,7 @@ export function SheetSvg({
           <text x={panelRight - 18.2} y={L.scoreY + L.scoreRows.length * 9.4 + 7.5} fontSize={5} fill={theme.ink} dominantBaseline="middle">
             =
           </text>
+          {sheet.nameDate && <NameDate x={L.panelX} right={panelRight} y={L.scoreY + L.scoreRows.length * 9.4 + 13.2} theme={theme} />}
         </g>
       ) : (
         <g>
@@ -634,6 +635,28 @@ function ScoreLabel({
         ))}
       {line.icon === "star" && <Star cx={iconX} cy={cy} r={3.4} edge={theme.starEdge} image={art.star} solid theme={symbols} />}
       {line.icon === "diamond" && <Diamond cx={iconX} cy={cy} r={3.2} edge={theme.ink} image={art.diamond} />}
+    </g>
+  );
+}
+
+// Under TOTAL: a box for the name (1–3 letters) and one for the date
+// (day.month), as wide as the TOTAL box, each with a tiny grey caption so no
+// extra label row is needed.
+function NameDate({ x, right, y, theme }: { x: number; right: number; y: number; theme: Theme }) {
+  const caption = { fontSize: 1.7, fill: "#a3aab1", letterSpacing: 0.07, dominantBaseline: "hanging" } as const;
+  return (
+    <g>
+      <Tile x={x} y={y} w={right - 21.5 - x} h={8} fill={theme.tile} />
+      <text x={x + 1} y={y + 0.8} {...caption}>
+        NAME
+      </text>
+      <Tile x={right - 20} y={y} w={20} h={8} fill={theme.tile} />
+      <text x={right - 19} y={y + 0.8} {...caption}>
+        DATUM
+      </text>
+      <text x={right - 10} y={y + 7} fontSize={5} fill="#b4bac0" textAnchor="middle">
+        .
+      </text>
     </g>
   );
 }
