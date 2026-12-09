@@ -21,6 +21,7 @@ export function Library({
   onChanged,
   onAddChannels,
   busy: loadingChannels,
+  freeLimit,
 }: {
   data: ZeitfensterState;
   onBack: () => void;
@@ -28,6 +29,8 @@ export function Library({
   onChanged: () => Promise<unknown>;
   onAddChannels: (handles: string[]) => Promise<void>;
   busy: boolean;
+  // Free: only this many channels count (null with Pro).
+  freeLimit: number | null;
 }) {
   const [input, setInput] = useState("");
   const [adding, startAdding] = useTransition();
@@ -144,9 +147,20 @@ export function Library({
                   Jetzt abgleichen
                 </button>
               </div>
+              {freeLimit !== null && data.channels.length > freeLimit && (
+                <p className="rounded-2xl border border-[#FF8A5B]/30 bg-[#FF8A5B]/[0.06] px-4 py-3 text-xs leading-relaxed text-zinc-300">
+                  In Free zählen nur deine ersten {freeLimit} Kanäle. Mit Pro sind es unbegrenzt viele.
+                </p>
+              )}
               <div className="flex flex-col gap-2.5">
-                {data.channels.map((channel) => (
-                  <div key={channel.id} className="flex items-center gap-3 rounded-2xl border border-[#1F1F26] bg-[#131318] p-3">
+                {data.channels.map((channel, index) => (
+                  <div
+                    key={channel.id}
+                    className={cn(
+                      "flex items-center gap-3 rounded-2xl border border-[#1F1F26] bg-[#131318] p-3",
+                      freeLimit !== null && index >= freeLimit && "opacity-45",
+                    )}
+                  >
                     <div
                       className={cn(
                         display,
