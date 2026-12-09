@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeftIcon, PlayIcon } from "lucide-react";
+import { CheckIcon, ChevronLeftIcon, PlayIcon, StarIcon } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import type { Channel, Group, Video } from "./loaders";
@@ -46,30 +46,60 @@ function ago(iso: string | null, now: number) {
 
 const thumb = (youtubeId: string) => `https://i.ytimg.com/vi/${youtubeId}/mqdefault.jpg`;
 
-function Avatar({ title, tint, className }: { title: string; tint: string; className: string }) {
+// A channel's profile picture, or its initial on its colour.
+export function Avatar({ channel, title, className }: { channel?: Channel; title: string; className: string }) {
+  const [failed, setFailed] = useState(false);
+  const src = channel?.thumbnail && !failed ? channel.thumbnail : null;
   return (
     <span
-      className={cn(display, "flex flex-none items-center justify-center rounded-full font-bold text-white", className)}
-      style={{ background: tint }}
+      className={cn(display, "flex flex-none items-center justify-center overflow-hidden rounded-full font-bold text-white", className)}
+      style={{ background: tintFor(channel?.id ?? null) }}
       aria-hidden="true"
     >
-      {title.slice(0, 1).toUpperCase()}
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element -- YouTube profile pictures
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="size-full object-cover"
+        />
+      ) : (
+        title.slice(0, 1).toUpperCase()
+      )}
     </span>
   );
 }
 
-// One video: a row with a small picture on a phone, a card on a desktop.
-function VideoItem({ video, tint, now, index, onPick }: { video: Video; tint: string; now: number; index: number; onPick: () => void }) {
+// One video: a row with a small picture on a phone, a card on a desktop,
+// with a button to tick it off as already watched.
+function VideoItem({
+  video,
+  channel,
+  now,
+  index,
+  onPick,
+  onSeen,
+}: {
+  video: Video;
+  channel?: Channel;
+  now: number;
+  index: number;
+  onPick: () => void;
+  onSeen: () => void;
+}) {
   const fresh = video.publishedAt !== null && now - Date.parse(video.publishedAt) < NEW_MS;
   const when = ago(video.publishedAt, now);
   return (
-    <button
-      type="button"
-      onClick={onPick}
-      className="group zf-in flex gap-3 text-left lg:flex-col"
-      style={{ animationDelay: `${Math.min(index % FEED_PAGE, 8) * 0.04}s` }}
-    >
-      <div className="relative aspect-video w-[152px] flex-none overflow-hidden rounded-xl bg-[#1F1F26] transition-[transform,box-shadow] duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_0_0_2px_#FF8A5B,0_16px_40px_#00000080] group-focus-visible:shadow-[0_0_0_2px_#FF8A5B] group-active:scale-[0.97] lg:w-full lg:rounded-[14px]">
+    <div className="group zf-in relative flex gap-3 lg:flex-col" style={{ animationDelay: `${Math.min(index % FEED_PAGE, 8) * 0.04}s` }}>
+      <button
+        type="button"
+        onClick={onPick}
+        aria-label={`${video.title} abspielen`}
+        className="relative aspect-video w-[152px] flex-none overflow-hidden rounded-xl bg-[#1F1F26] transition-[transform,box-shadow] duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_0_0_2px_#FF8A5B,0_16px_40px_#00000080] focus-visible:shadow-[0_0_0_2px_#FF8A5B] focus-visible:outline-none active:scale-[0.97] lg:w-full lg:rounded-[14px]"
+      >
         {/* eslint-disable-next-line @next/next/no-img-element -- YouTube thumbnails */}
         <img src={thumb(video.youtubeId)} alt="" loading="lazy" className="size-full object-cover" />
         {fresh && (
@@ -83,15 +113,29 @@ function VideoItem({ video, tint, now, index, onPick }: { video: Video; tint: st
         <span className="absolute inset-0 hidden items-center justify-center bg-black/30 opacity-0 transition-opacity duration-300 group-hover:opacity-100 lg:flex">
           <PlayIcon className="size-9 fill-white text-white" aria-hidden="true" />
         </span>
-      </div>
-      <div className="flex min-w-0 gap-3 py-0.5 lg:py-0">
-        <Avatar title={video.channelTitle || "?"} tint={tint} className="hidden size-9 text-sm lg:flex" />
-        <div className="flex min-w-0 flex-col gap-1">
+      </button>
+      <div className="flex min-w-0 flex-1 gap-3 py-0.5 lg:py-0">
+        <Avatar channel={channel} title={video.channelTitle || "?"} className="hidden size-9 text-sm lg:flex" />
+        <button type="button" onClick={onPick} className="flex min-w-0 flex-1 flex-col gap-1 text-left">
           <span className="line-clamp-2 text-sm leading-snug font-medium text-zinc-100 lg:text-[15px]">{video.title}</span>
-          <span className="truncate text-xs text-zinc-400 lg:text-[13px]">{[video.channelTitle, when].filter(Boolean).join(" · ")}</span>
-        </div>
+          <span className="flex min-w-0 items-center gap-1 text-xs text-zinc-400 lg:text-[13px]">
+            {channel?.favorite && <StarIcon className="size-3 flex-none fill-[#FF8A5B] text-[#FF8A5B]" aria-label="Favorit" />}
+            <span className="truncate">{[video.channelTitle, when].filter(Boolean).join(" · ")}</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={onSeen}
+          aria-label={`${video.title} als gesehen abhaken`}
+          title="Schon gesehen"
+          className="-mt-1 -mr-1.5 flex size-10 flex-none items-center justify-center self-start rounded-full text-zinc-500 transition-colors hover:bg-[#17171C] hover:text-[#FF8A5B] active:scale-90"
+        >
+          <span className="flex size-[22px] items-center justify-center rounded-full border-[1.5px] border-current">
+            <CheckIcon className="size-3" strokeWidth={3} aria-hidden="true" />
+          </span>
+        </button>
       </div>
-    </button>
+    </div>
   );
 }
 
@@ -99,13 +143,14 @@ const videoGrid = "flex flex-col gap-3.5 lg:grid lg:grid-cols-4 lg:gap-x-6 lg:ga
 const sectionTitle = cn(display, "text-[22px] font-semibold tracking-[-0.4px] lg:text-[30px] lg:tracking-[-0.8px]");
 
 // The overview in a session: the newest videos that still fit, across all
-// channels, and below them the channels by group.
+// channels, and below them the channels by group (favourites first).
 export function Overview({
   fitting,
   channels,
   groups,
   now,
   onPick,
+  onSeen,
   onChannel,
   onGroups,
 }: {
@@ -114,11 +159,13 @@ export function Overview({
   groups: Group[];
   now: number;
   onPick: (video: Video) => void;
+  onSeen: (video: Video) => void;
   onChannel: (id: string) => void;
   onGroups: () => void;
 }) {
   const [shown, setShown] = useState(FEED_PAGE);
-  const shownChannels = channels.filter((c) => c.enabled);
+  const byId = new Map(channels.map((c) => [c.id, c]));
+  const shownChannels = [...channels.filter((c) => c.enabled && c.favorite), ...channels.filter((c) => c.enabled && !c.favorite)];
   const fitCount = new Map<string, number>();
   for (const video of fitting) if (video.channelId) fitCount.set(video.channelId, (fitCount.get(video.channelId) ?? 0) + 1);
   const known = new Set(groups.map((g) => g.id));
@@ -148,7 +195,15 @@ export function Overview({
         </div>
         <div className={videoGrid}>
           {fitting.slice(0, shown).map((video, index) => (
-            <VideoItem key={video.id} video={video} tint={tintFor(video.channelId)} now={now} index={index} onPick={() => onPick(video)} />
+            <VideoItem
+              key={video.id}
+              video={video}
+              channel={video.channelId ? byId.get(video.channelId) : undefined}
+              now={now}
+              index={index}
+              onPick={() => onPick(video)}
+              onSeen={() => onSeen(video)}
+            />
           ))}
         </div>
         {fitting.length > shown && (
@@ -167,7 +222,7 @@ export function Overview({
           <div className="flex items-baseline justify-between">
             <h2 className={sectionTitle}>Kanäle</h2>
             <button type="button" onClick={onGroups} className="text-[13px] text-zinc-400 hover:text-zinc-100 lg:text-sm">
-              Gruppen bearbeiten
+              Kanäle bearbeiten
             </button>
           </div>
           <div className="flex flex-col gap-7 lg:grid lg:grid-cols-2 lg:gap-x-10 lg:gap-y-9">
@@ -187,9 +242,24 @@ export function Overview({
                         type="button"
                         disabled={count === 0}
                         onClick={() => onChannel(channel.id)}
-                        className="flex min-w-0 flex-col items-center gap-2 rounded-2xl border border-[#1A1A20] px-2 py-3.5 text-center transition-[background-color,transform] hover:bg-[#131318] active:scale-[0.97] disabled:opacity-50 disabled:hover:bg-transparent lg:flex-row lg:gap-3 lg:p-3.5 lg:text-left"
+                        className={cn(
+                          "relative flex min-w-0 flex-col items-center gap-2 rounded-2xl border px-2 py-3.5 text-center transition-[background-color,transform] active:scale-[0.97] disabled:opacity-50 lg:flex-row lg:gap-3 lg:p-3.5 lg:text-left",
+                          channel.favorite
+                            ? "border-[#FF8A5B66] bg-[#FF8A5B0F] hover:bg-[#FF8A5B1A]"
+                            : "border-[#1A1A20] hover:bg-[#131318] disabled:hover:bg-transparent",
+                        )}
                       >
-                        <Avatar title={channel.title} tint={tintFor(channel.id)} className="size-12 text-lg" />
+                        {channel.favorite && (
+                          <StarIcon
+                            className="absolute top-2 right-2 size-3.5 fill-[#FF8A5B] text-[#FF8A5B] lg:top-2.5 lg:right-2.5"
+                            aria-label="Favorit"
+                          />
+                        )}
+                        <Avatar
+                          channel={channel}
+                          title={channel.title}
+                          className={cn("size-12 text-lg", channel.favorite && "ring-2 ring-[#FF8A5B] ring-offset-2 ring-offset-[#0A0A0C]")}
+                        />
                         <span className="flex w-full min-w-0 flex-col gap-0.5">
                           <span className="truncate text-[13px] font-semibold lg:text-[15px]">{channel.title}</span>
                           <span className="text-[11px] text-zinc-500 lg:text-xs">
@@ -215,16 +285,17 @@ export function ChannelScreen({
   fitting,
   now,
   onPick,
+  onSeen,
   onBack,
 }: {
   channel: Channel;
   fitting: Video[];
   now: number;
   onPick: (video: Video) => void;
+  onSeen: (video: Video) => void;
   onBack: () => void;
 }) {
   const videos = fitting.filter((v) => v.channelId === channel.id);
-  const tint = tintFor(channel.id);
   return (
     <div className="zf-screen flex flex-col gap-5 px-5 pt-1 pb-12 lg:gap-6 lg:px-12 lg:pt-6">
       <div className="flex items-center gap-3">
@@ -236,9 +307,12 @@ export function ChannelScreen({
         >
           <ChevronLeftIcon className="size-[22px]" aria-hidden="true" />
         </button>
-        <Avatar title={channel.title} tint={tint} className="size-10 text-base lg:size-12 lg:text-lg" />
+        <Avatar channel={channel} title={channel.title} className="size-10 text-base lg:size-12 lg:text-lg" />
         <div className="flex min-w-0 flex-col">
-          <h2 className={cn(display, "truncate text-xl font-semibold tracking-[-0.3px] lg:text-[28px]")}>{channel.title}</h2>
+          <h2 className={cn(display, "flex items-center gap-2 truncate text-xl font-semibold tracking-[-0.3px] lg:text-[28px]")}>
+            {channel.title}
+            {channel.favorite && <StarIcon className="size-4 flex-none fill-[#FF8A5B] text-[#FF8A5B]" aria-label="Favorit" />}
+          </h2>
           <span className="text-xs text-zinc-500 lg:text-sm">
             {videos.length === 1 ? "1 Video passt noch" : `${videos.length} Videos passen noch`}
           </span>
@@ -247,7 +321,15 @@ export function ChannelScreen({
       {videos.length > 0 ? (
         <div className={videoGrid}>
           {videos.map((video, index) => (
-            <VideoItem key={video.id} video={video} tint={tint} now={now} index={index} onPick={() => onPick(video)} />
+            <VideoItem
+              key={video.id}
+              video={video}
+              channel={channel}
+              now={now}
+              index={index}
+              onPick={() => onPick(video)}
+              onSeen={() => onSeen(video)}
+            />
           ))}
         </div>
       ) : (

@@ -16,15 +16,15 @@ import {
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeftIcon, GripVerticalIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowRightLeftIcon, ChevronDownIcon, ChevronLeftIcon, GripVerticalIcon, PlusIcon, StarIcon, Trash2Icon } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { dataQuery } from "@/lib/query/data";
 import { cn } from "@/lib/utils";
-import { createGroup, deleteGroup, renameGroup, saveLayout } from "./actions";
+import { createGroup, deleteChannel, deleteGroup, renameGroup, saveLayout, setChannelFavorite } from "./actions";
 import type { Channel, ZeitfensterState } from "./loaders";
-import { GROUP_COLORS, NO_GROUP_COLOR, tintFor } from "./overview";
+import { Avatar, GROUP_COLORS, NO_GROUP_COLOR } from "./overview";
 
 const display = "font-[family-name:var(--font-zf-display)]";
 const NONE = "none";
@@ -74,6 +74,67 @@ export function GroupsScreen({
   const columns = dragging ?? columnsFrom(data);
   const channel = new Map(data.channels.map((c) => [c.id, c]));
 
+  // Saves new columns: right away in the cache, then on the server.
+  const commit = (next: Column[]) => {
+    const before = columnsFrom(data);
+    if (JSON.stringify(before) === JSON.stringify(next)) return;
+
+    // Right away in the cache, then saved.
+    queryClient.setQueryData(dataQuery("zeitfenster", "state").queryKey, (old) => {
+      if (!old) return old;
+      const byId = new Map(old.channels.map((c) => [c.id, c]));
+      const channels = next.flatMap((column) =>
+        column.channelIds.flatMap((id) => {
+          const c = byId.get(id);
+          return c ? [{ ...c, groupId: column.id === NONE ? null : column.id }] : [];
+        }),
+      );
+      return { ...old, channels };
+    });
+    saveLayout(
+      next.filter((c) => c.id !== NONE).map((c) => c.id),
+      next.map((c) => ({ groupId: c.id === NONE ? null : c.id, channelIds: c.channelIds })),
+    )
+      .catch(() => toast.error("Speichern hat nicht geklappt."))
+      .finally(() => void onChanged());
+  };
+
+  // Without dragging: to the end of another group.
+  const moveTo = (id: string, groupId: string) => {
+    const current = columnsFrom(data);
+    commit(
+      current.map((column) => {
+        const rest = column.channelIds.filter((c) => c !== id);
+        return column.id === groupId ? { ...column, channelIds: [...rest, id] } : { ...column, channelIds: rest };
+      }),
+    );
+  };
+
+  const setFavorite = (c: Channel) => {
+    const favorite = !c.favorite;
+    queryClient.setQueryData(dataQuery("zeitfenster", "state").queryKey, (old) =>
+      old ? { ...old, channels: old.channels.map((x) => (x.id === c.id ? { ...x, favorite } : x)) } : old,
+    );
+    setChannelFavorite(c.id, favorite)
+      .catch(() => toast.error("Speichern hat nicht geklappt."))
+      .finally(() => void onChanged());
+  };
+
+  const remove = async (c: Channel) => {
+    if (
+      !(await confirmDialog({
+        title: `„${c.title}“ entfernen?`,
+        description: "Der Kanal und seine Videos verschwinden aus deiner Liste.",
+      }))
+    )
+      return;
+    await deleteChannel(c.id).catch(() => toast.error("Das hat nicht geklappt."));
+    await onChanged();
+  };
+
+  const targets = [...data.groups.map((g) => ({ id: g.id, name: g.name })), { id: NONE, name: "Ohne Gruppe" }];
+  const rowActions = { targets, moveTo, setFavorite, remove };
+
   const onDragStart = ({ active }: DragStartEvent) => {
     setDragging(columnsFrom(data));
     setActive(String(active.id));
@@ -114,27 +175,7 @@ export function GroupsScreen({
         next = current.map((c) => (c === column ? { ...c, channelIds: arrayMove(c.channelIds, from, to) } : c));
       }
     }
-    const before = columnsFrom(data);
-    if (JSON.stringify(before) === JSON.stringify(next)) return;
-
-    // Right away in the cache, then saved.
-    queryClient.setQueryData(dataQuery("zeitfenster", "state").queryKey, (old) => {
-      if (!old) return old;
-      const byId = new Map(old.channels.map((c) => [c.id, c]));
-      const channels = next.flatMap((column) =>
-        column.channelIds.flatMap((id) => {
-          const c = byId.get(id);
-          return c ? [{ ...c, groupId: column.id === NONE ? null : column.id }] : [];
-        }),
-      );
-      return { ...old, channels };
-    });
-    saveLayout(
-      next.filter((c) => c.id !== NONE).map((c) => c.id),
-      next.map((c) => ({ groupId: c.id === NONE ? null : c.id, channelIds: c.channelIds })),
-    )
-      .catch(() => toast.error("Speichern hat nicht geklappt."))
-      .finally(() => void onChanged());
+    commit(next);
   };
 
   const add = async (event: React.FormEvent) => {
@@ -215,10 +256,11 @@ export function GroupsScreen({
               channel={channel}
               dragging={Boolean(dragging)}
               onChanged={onChanged}
+              actions={rowActions}
             />
           ))}
         </div>
-        <DragOverlay>{activeChannel && <Row channel={activeChannel} tint={tintFor(activeChannel.id)} overlay />}</DragOverlay>
+        <DragOverlay>{activeChannel && <Row channel={activeChannel} overlay />}</DragOverlay>
       </DndContext>
     </div>
   );
@@ -230,15 +272,19 @@ function GroupColumn({
   channel,
   dragging,
   onChanged,
+  actions,
 }: {
   column: Column;
   color: string;
   channel: Map<string, Channel>;
   dragging: boolean;
   onChanged: () => Promise<unknown>;
+  actions: RowActions;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
   const [editing, setEditing] = useState(false);
+  // Long groups can be folded away; a folded group still takes channels.
+  const [open, setOpen] = useState(true);
   const group = column.id !== NONE;
 
   const rename = async (value: string) => {
@@ -300,24 +346,44 @@ function GroupColumn({
           </button>
         )}
         <span className="flex-none text-xs text-zinc-600 lg:text-[13px]">{column.channelIds.length}</span>
-        {group && !editing && (
-          <button
-            type="button"
-            onClick={remove}
-            aria-label={`Gruppe ${column.name} löschen`}
-            className="ml-auto flex size-9 flex-none items-center justify-center rounded-full text-zinc-600 hover:text-zinc-200"
-          >
-            <Trash2Icon className="size-4" aria-hidden="true" />
-          </button>
+        {!editing && (
+          <div className="ml-auto flex flex-none">
+            {group && (
+              <button
+                type="button"
+                onClick={remove}
+                aria-label={`Gruppe ${column.name} löschen`}
+                className="flex size-9 items-center justify-center rounded-full text-zinc-600 hover:text-zinc-200"
+              >
+                <Trash2Icon className="size-4" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setOpen(!open)}
+              aria-expanded={open}
+              aria-label={open ? `${column.name} zuklappen` : `${column.name} aufklappen`}
+              className="flex size-9 items-center justify-center rounded-full text-zinc-500 hover:text-zinc-200"
+            >
+              <ChevronDownIcon className={cn("size-[18px] transition-transform", !open && "-rotate-90")} aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
-      <SortableContext items={column.channelIds} strategy={verticalListSortingStrategy}>
-        {column.channelIds.map((id) => {
-          const c = channel.get(id);
-          return c ? <SortableRow key={id} channel={c} tint={tintFor(id)} /> : null;
-        })}
-      </SortableContext>
-      {column.channelIds.length === 0 && (
+      {open && (
+        <SortableContext items={column.channelIds} strategy={verticalListSortingStrategy}>
+          {column.channelIds.map((id) => {
+            const c = channel.get(id);
+            return c ? <SortableRow key={id} channel={c} column={column.id} actions={actions} /> : null;
+          })}
+        </SortableContext>
+      )}
+      {!open && dragging && (
+        <div className={cn("flex h-11 items-center justify-center text-[13px]", isOver ? "text-[#FF8A5B]" : "text-zinc-600")}>
+          Hier ablegen
+        </div>
+      )}
+      {open && column.channelIds.length === 0 && (
         <div className={cn("flex h-14 items-center justify-center text-[13px]", isOver ? "text-[#FF8A5B]" : "text-zinc-600")}>
           {dragging ? "Hier ablegen" : "Noch kein Kanal"}
         </div>
@@ -326,30 +392,49 @@ function GroupColumn({
   );
 }
 
-function SortableRow({ channel, tint }: { channel: Channel; tint: string }) {
+type RowActions = {
+  targets: { id: string; name: string }[];
+  moveTo: (id: string, groupId: string) => void;
+  setFavorite: (channel: Channel) => void;
+  remove: (channel: Channel) => void;
+};
+
+function SortableRow({ channel, column, actions }: { channel: Channel; column: string; actions: RowActions }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: channel.id });
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={cn(isDragging && "opacity-40")}>
-      <Row channel={channel} tint={tint} handle={{ ref: setActivatorNodeRef, props: { ...attributes, ...listeners } }} />
+      <Row
+        channel={channel}
+        column={column}
+        actions={actions}
+        handle={{ ref: setActivatorNodeRef, props: { ...attributes, ...listeners } }}
+      />
     </div>
   );
 }
 
+const iconButton = "flex size-9 flex-none items-center justify-center rounded-full transition-colors hover:bg-[#1F1F26]";
+
+// A channel: grip to drag, picture and name, then favourite, move to another
+// group (a menu, easier than dragging through a long list) and remove.
 function Row({
   channel,
-  tint,
+  column,
+  actions,
   handle,
   overlay,
 }: {
   channel: Channel;
-  tint: string;
+  column?: string;
+  actions?: RowActions;
   handle?: { ref: (node: HTMLElement | null) => void; props: React.HTMLAttributes<HTMLElement> };
   overlay?: boolean;
 }) {
   return (
     <div
       className={cn(
-        "flex h-[52px] items-center gap-2.5 rounded-xl border border-[#1F1F26] bg-[#131318] pr-3 lg:h-[58px] lg:gap-3 lg:rounded-[14px]",
+        "flex h-[52px] items-center gap-2 rounded-xl border bg-[#131318] pr-1 lg:h-[56px] lg:gap-2.5 lg:rounded-[14px] lg:pr-1.5",
+        channel.favorite ? "border-[#FF8A5B4D]" : "border-[#1F1F26]",
         overlay && "cursor-grabbing border-[#FF8A5B] shadow-[0_16px_40px_#00000099]",
       )}
     >
@@ -357,23 +442,52 @@ function Row({
         type="button"
         ref={handle?.ref}
         {...handle?.props}
-        aria-label={`${channel.title} verschieben`}
-        className="flex h-full w-10 flex-none cursor-grab touch-none items-center justify-center text-zinc-600 hover:text-zinc-300 active:cursor-grabbing"
+        aria-label={`${channel.title} ziehen`}
+        className="flex h-full w-9 flex-none cursor-grab touch-none items-center justify-center text-zinc-600 hover:text-zinc-300 active:cursor-grabbing"
       >
         <GripVerticalIcon className="size-[18px]" aria-hidden="true" />
       </button>
-      <span
-        className={cn(
-          display,
-          "flex size-8 flex-none items-center justify-center rounded-full text-sm font-bold text-white lg:size-9 lg:text-[15px]",
-        )}
-        style={{ background: tint }}
-        aria-hidden="true"
-      >
-        {channel.title.slice(0, 1).toUpperCase()}
+      <Avatar channel={channel} title={channel.title} className="size-8 text-sm lg:size-9 lg:text-[15px]" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-sm font-medium lg:text-[15px]">{channel.title}</span>
+        <span className="text-[11px] text-zinc-600">{channel.enabled ? `${channel.videoCount} Videos` : "pausiert"}</span>
       </span>
-      <span className="min-w-0 flex-1 truncate text-sm font-medium lg:text-[15px]">{channel.title}</span>
-      <span className="flex-none text-xs text-zinc-600">{channel.enabled ? `${channel.videoCount} Videos` : "aus"}</span>
+      {actions && (
+        <>
+          <button
+            type="button"
+            onClick={() => actions.setFavorite(channel)}
+            aria-pressed={channel.favorite}
+            aria-label={`${channel.title} als Favorit`}
+            className={cn(iconButton, channel.favorite ? "text-[#FF8A5B]" : "text-zinc-600 hover:text-zinc-300")}
+          >
+            <StarIcon className={cn("size-[17px]", channel.favorite && "fill-current")} aria-hidden="true" />
+          </button>
+          <span className={cn(iconButton, "relative text-zinc-600 focus-within:text-zinc-200 hover:text-zinc-300")}>
+            <ArrowRightLeftIcon className="size-4" aria-hidden="true" />
+            <select
+              value={column}
+              onChange={(event) => actions.moveTo(channel.id, event.target.value)}
+              aria-label={`${channel.title} in Gruppe verschieben`}
+              className="absolute inset-0 cursor-pointer opacity-0"
+            >
+              {actions.targets.map((target) => (
+                <option key={target.id} value={target.id}>
+                  {target.name}
+                </option>
+              ))}
+            </select>
+          </span>
+          <button
+            type="button"
+            onClick={() => actions.remove(channel)}
+            aria-label={`${channel.title} entfernen`}
+            className={cn(iconButton, "text-zinc-600 hover:text-red-300")}
+          >
+            <Trash2Icon className="size-4" aria-hidden="true" />
+          </button>
+        </>
+      )}
     </div>
   );
 }

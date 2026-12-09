@@ -35,11 +35,6 @@ function loadSession(): Session | null {
   return null;
 }
 
-const clock = (seconds: number) => {
-  const s = Math.max(0, Math.ceil(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-};
-
 const pill =
   "flex h-10 items-center rounded-full border border-[#2A2A32] px-4 text-[13px] font-medium text-zinc-300 transition-colors hover:bg-[#17171C] active:scale-95 lg:h-[42px] lg:px-5 lg:text-sm";
 
@@ -151,6 +146,30 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
       .catch(() => toast.error("Speichern hat nicht geklappt."));
   };
 
+  // Ticked off in the overview: gone right away, with a way back.
+  const tickOff = (video: Video) => {
+    const mark = (seen: boolean) =>
+      queryClient.setQueryData(dataQuery("zeitfenster", "state").queryKey, (old) =>
+        old ? { ...old, videos: old.videos.map((v) => (v.id === video.id ? { ...v, seen } : v)) } : old,
+      );
+    mark(true);
+    setSeen(video.id, true).catch(() => {
+      mark(false);
+      toast.error("Speichern hat nicht geklappt.");
+    });
+    toast("Als gesehen abgehakt", {
+      action: {
+        label: "Rückgängig",
+        onClick: () => {
+          mark(false);
+          setSeen(video.id, false)
+            .then(refresh)
+            .catch(() => toast.error("Speichern hat nicht geklappt."));
+        },
+      },
+    });
+  };
+
   const enabled = new Map(data.channels.filter((c) => c.enabled).map((c) => [c.id, c.title]));
   const available = data.videos.filter((v) => !v.seen && (v.channelId === null || enabled.has(v.channelId)));
 
@@ -188,6 +207,7 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
       <Countdown
         left={left}
         total={session.total}
+        playing={Boolean(playing)}
         onEnd={end}
         onBack={playing ? () => setPlaying(null) : null}
         onSettings={() => setScreen("groups")}
@@ -209,7 +229,14 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
         <>
           {bar}
           {openChannel ? (
-            <ChannelScreen channel={openChannel} fitting={fitting} now={now} onPick={setPlaying} onBack={() => setChannelId(null)} />
+            <ChannelScreen
+              channel={openChannel}
+              fitting={fitting}
+              now={now}
+              onPick={setPlaying}
+              onSeen={tickOff}
+              onBack={() => setChannelId(null)}
+            />
           ) : fitting.length > 0 ? (
             <Overview
               fitting={fitting}
@@ -217,6 +244,7 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
               groups={data.groups}
               now={now}
               onPick={setPlaying}
+              onSeen={tickOff}
               onChannel={setChannelId}
               onGroups={() => setScreen("groups")}
             />
@@ -227,7 +255,7 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
                 {left > 0 ? "Das war’s für heute" : "Zeit ist um"}
               </span>
               <span className="max-w-64 text-sm leading-relaxed text-zinc-400 lg:text-base">
-                {left > 0 ? "In die verbleibende Zeit passt kein Video mehr." : "Dein Zeitfenster ist vorbei."}
+                {left > 0 ? "In die verbleibende Zeit passt kein Video mehr." : "Für heute ist Schluss."}
               </span>
               <button
                 type="button"
@@ -269,7 +297,7 @@ function Logo() {
   return (
     <div className="flex items-center gap-2.5 lg:gap-3">
       <ClockIcon className="size-6 text-[#FF8A5B] lg:size-[26px]" strokeWidth={2.4} aria-hidden="true" />
-      <span className={cn(display, "text-lg font-bold lg:text-xl")}>Zeitfenster</span>
+      <span className={cn(display, "text-lg font-bold lg:text-xl")}>TimeYourTube</span>
     </div>
   );
 }
@@ -394,105 +422,75 @@ function TimeScreen({
   );
 }
 
-// The countdown at the top: a thin bar across the screen and the time left.
+// The top of a session: only a bar that runs down with the time left (no
+// clock), the way back and the buttons. When the time is up during a video,
+// a short note says to finish it.
 function Countdown({
   left,
   total,
+  playing,
   onEnd,
   onBack,
   onSettings,
 }: {
   left: number;
   total: number;
+  playing: boolean;
   onEnd: () => void;
   onBack: (() => void) | null;
   onSettings: () => void;
 }) {
-  const time = (
-    <span
-      className={cn(display, "text-[52px] leading-none font-bold tracking-[-2px] tabular-nums lg:text-[34px] lg:tracking-[-1px]")}
-      role="timer"
-    >
-      {clock(left)}
-    </span>
-  );
+  const minutesLeft = Math.ceil(left / 60);
   return (
     <div className="sticky top-0 z-10 bg-[#0A0A0C]/95 backdrop-blur">
-      <div className="h-[3px] bg-[#1F1F26]">
-        <div className="h-[3px] bg-[#FF8A5B] transition-[width] duration-300 ease-linear" style={{ width: `${(left / total) * 100}%` }} />
+      <div
+        role="progressbar"
+        aria-label="Restzeit"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={Math.round(left)}
+        aria-valuetext={left > 0 ? `Noch ${minutesLeft} ${minutesLeft === 1 ? "Minute" : "Minuten"}` : "Zeit ist um"}
+        className="h-1 bg-[#1F1F26]"
+      >
+        <div className="h-1 bg-[#FF8A5B] transition-[width] duration-300 ease-linear" style={{ width: `${(left / total) * 100}%` }} />
       </div>
 
-      {/* Phone: on the player only a slim bar, else the big time. */}
-      {onBack ? (
-        <div className="flex h-[60px] items-center justify-between pr-3 pl-2 lg:hidden">
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Zurück zu den Videos"
-            className="flex size-11 items-center justify-center text-zinc-200"
-          >
-            <ChevronLeftIcon className="size-[22px]" aria-hidden="true" />
-          </button>
-          <span className={cn(display, "text-xl font-bold tracking-[-0.5px] tabular-nums")}>
-            {clock(left)}{" "}
-            <span className="font-[family-name:var(--font-zf-body)] text-[13px] font-medium tracking-normal text-zinc-400">übrig</span>
-          </span>
-          <span className="w-11" />
-        </div>
-      ) : (
-        <div className="flex items-end justify-between px-5 pt-[22px] pb-3.5 lg:hidden">
-          <div className="flex flex-col gap-1">
-            <span className="flex items-center gap-[7px] text-xs font-semibold tracking-[0.5px] text-zinc-400 uppercase">
-              <span className={cn("size-[7px] rounded-full bg-[#FF8A5B]", left > 0 && "zf-pulse")} />
-              Noch übrig
-            </span>
-            {time}
-          </div>
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              onClick={onSettings}
-              aria-label="Gruppen einstellen"
-              className={cn(pill, "w-10 justify-center border-transparent px-0")}
-            >
-              <SlidersHorizontalIcon className="size-[18px]" aria-hidden="true" />
-            </button>
-            <button type="button" onClick={onEnd} className={pill}>
-              Beenden
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Desktop: one bar with the time in the middle. */}
-      <div className="hidden h-[76px] grid-cols-3 items-center border-b border-[#16161B] px-12 lg:grid">
+      <div className="flex h-[60px] items-center justify-between pr-3 pl-2 lg:h-[72px] lg:border-b lg:border-[#16161B] lg:px-12">
         {onBack ? (
           <button
             type="button"
             onClick={onBack}
-            className="flex h-11 items-center gap-2 justify-self-start text-sm font-medium text-zinc-300 hover:text-zinc-100"
+            className="flex h-11 items-center gap-1.5 rounded-full pr-3 text-sm font-medium text-zinc-300 hover:text-zinc-100 lg:gap-2"
           >
-            <ChevronLeftIcon className="size-[18px]" aria-hidden="true" />
-            Alle passenden Videos
+            <ChevronLeftIcon className="size-[22px] lg:size-[18px]" aria-hidden="true" />
+            <span className="sr-only lg:not-sr-only">Alle passenden Videos</span>
           </button>
         ) : (
-          <Logo />
+          <div className="pl-3 lg:pl-0">
+            <Logo />
+          </div>
         )}
-        <div className="flex items-center gap-3 justify-self-center">
-          <span className={cn("size-2 rounded-full bg-[#FF8A5B]", left > 0 && "zf-pulse")} />
-          {time}
-          <span className="text-sm text-zinc-400">übrig von {clock(total)}</span>
-        </div>
-        <div className="flex gap-2.5 justify-self-end">
-          <button type="button" onClick={onSettings} className={cn(pill, "gap-2")}>
-            <SlidersHorizontalIcon className="size-4" aria-hidden="true" />
-            Einstellungen
+        <div className="flex gap-1.5 lg:gap-2.5">
+          <button
+            type="button"
+            onClick={onSettings}
+            aria-label="Einstellungen"
+            className={cn(pill, "w-10 justify-center border-transparent px-0 lg:w-auto lg:gap-2 lg:border-[#2A2A32] lg:px-5")}
+          >
+            <SlidersHorizontalIcon className="size-[18px] lg:size-4" aria-hidden="true" />
+            <span className="hidden lg:inline">Einstellungen</span>
           </button>
           <button type="button" onClick={onEnd} className={pill}>
             Beenden
           </button>
         </div>
       </div>
+
+      {left <= 0 && playing && (
+        <div role="status" className="zf-in bg-[#FF8A5B1A] px-5 py-2 text-center text-[13px] font-semibold text-[#FF8A5B] lg:text-sm">
+          Zeit ist um – schau noch zu Ende
+        </div>
+      )}
     </div>
   );
 }

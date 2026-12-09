@@ -114,7 +114,7 @@ export const moduleMeta: ModuleMeta[] = [
   },
   {
     id: "zeitfenster",
-    name: "Zeitfenster",
+    name: "TimeYourTube",
     description: "Zeit für YouTube wählen, und du siehst nur Videos aus deiner Liste, die noch hineinpassen.",
     icon: "⏳",
     category: "alltag",
