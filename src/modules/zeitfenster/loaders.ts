@@ -32,7 +32,8 @@ export const zeitfensterLoaders = {
       supabase
         .from("zeitfenster_videos")
         .select("id, youtube_id, title, channel_title, channel_id, duration_s, seen_at")
-        .order("published_at", { ascending: false, nullsFirst: true })
+        .order("published_at", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false })
         .limit(5000),
     ]);
     const videos: Video[] = (videoRows ?? []).map((row) => ({

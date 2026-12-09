@@ -7,6 +7,8 @@
 .zf-screen { animation: zf-screen 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .zf-glow { animation: zf-glow 4s ease-in-out infinite; }
 .zf-pulse { animation: zf-pulse 1.2s ease-in-out infinite; }
+.zf-strip { scrollbar-width: none; overscroll-behavior-x: contain; }
+.zf-strip::-webkit-scrollbar { display: none; }
 .zf-ease { transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
 @media (prefers-reduced-motion: reduce) {
   .zf-in, .zf-screen, .zf-glow, .zf-pulse { animation: none; }
