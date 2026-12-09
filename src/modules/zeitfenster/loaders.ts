@@ -8,6 +8,7 @@ export type Channel = {
   title: string;
   handle: string | null;
   enabled: boolean;
+  groupId: string | null;
   syncedAt: string | null;
   videoCount: number;
 };
@@ -23,13 +24,17 @@ export type Video = {
   seen: boolean;
 };
 
-export type ZeitfensterState = { channels: Channel[]; videos: Video[]; hasKey: boolean };
+export type Group = { id: string; name: string };
+
+// Groups and channels in their saved order.
+export type ZeitfensterState = { groups: Group[]; channels: Channel[]; videos: Video[]; hasKey: boolean };
 
 export const zeitfensterLoaders = {
   state: async (): Promise<ZeitfensterState> => {
     const supabase = await createClient();
-    const [{ data: channelRows }, { data: videoRows }] = await Promise.all([
-      supabase.from("zeitfenster_channels").select("id, title, handle, enabled, synced_at").order("created_at"),
+    const [{ data: groupRows }, { data: channelRows }, { data: videoRows }] = await Promise.all([
+      supabase.from("zeitfenster_groups").select("id, name").order("position").order("created_at"),
+      supabase.from("zeitfenster_channels").select("id, title, handle, enabled, group_id, synced_at").order("position").order("created_at"),
       supabase
         .from("zeitfenster_videos")
         .select("id, youtube_id, title, channel_title, channel_id, duration_s, published_at, seen_at")
@@ -52,9 +57,11 @@ export const zeitfensterLoaders = {
       title: row.title,
       handle: row.handle,
       enabled: row.enabled,
+      groupId: row.group_id,
       syncedAt: row.synced_at,
       videoCount: videos.filter((video) => video.channelId === row.id).length,
     }));
-    return { channels, videos, hasKey: Boolean(process.env.YOUTUBE_API_KEY) };
+    const groups: Group[] = (groupRows ?? []).map((row) => ({ id: row.id, name: row.name }));
+    return { groups, channels, videos, hasKey: Boolean(process.env.YOUTUBE_API_KEY) };
   },
 } satisfies Record<string, Loader>;

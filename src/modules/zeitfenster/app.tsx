@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRightIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, HouseIcon, ListIcon, PlayIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ChevronLeftIcon, ClockIcon, HouseIcon, ListIcon, SlidersHorizontalIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -10,8 +10,10 @@ import { cn } from "@/lib/utils";
 import { addSource, setSeen, syncChannels } from "./actions";
 import { Dial } from "./dial";
 import { fontVariables } from "./fonts";
+import { GroupsScreen } from "./groups";
 import { Library } from "./library";
 import type { Video, ZeitfensterState } from "./loaders";
+import { ChannelScreen, durationLabel, Overview } from "./overview";
 import { Player } from "./player";
 import { starterChannels } from "./starter";
 import "./zeitfenster.css";
@@ -20,8 +22,6 @@ const display = "font-[family-name:var(--font-zf-display)]";
 const PRESETS = [10, 20, 30, 45, 60];
 const STORE = "zeitfenster-session";
 const STARTER_STORE = "zeitfenster-starter";
-const NEW_MS = 7 * 24 * 60 * 60 * 1000;
-const TINTS = ["#3B2A7A", "#7A2E3B", "#0F5C63", "#24406B", "#5E1F55", "#2B4F2A", "#6B5414", "#4A2A6B"];
 
 // A running session: when it started and how many seconds it had. Kept in
 // the browser, so a reload keeps the countdown going.
@@ -39,14 +39,6 @@ const clock = (seconds: number) => {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
-export const durationLabel = (seconds: number) => {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return m >= 60
-    ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-    : `${m}:${String(s).padStart(2, "0")}`;
-};
-const thumb = (youtubeId: string) => `https://i.ytimg.com/vi/${youtubeId}/mqdefault.jpg`;
 
 const pill =
   "flex h-10 items-center rounded-full border border-[#2A2A32] px-4 text-[13px] font-medium text-zinc-300 transition-colors hover:bg-[#17171C] active:scale-95 lg:h-[42px] lg:px-5 lg:text-sm";
@@ -59,7 +51,9 @@ export function ZeitfensterApp() {
 
 function ZeitfensterView({ data }: { data: ZeitfensterState }) {
   const queryClient = useQueryClient();
-  const [screen, setScreen] = useState<"time" | "library">("time");
+  const [screen, setScreen] = useState<"time" | "library" | "groups">("time");
+  // In a session: the channel whose videos are open, if any.
+  const [channelId, setChannelId] = useState<string | null>(null);
   const [minutes, setMinutes] = useState(25);
   const [session, setSession] = useState<Session | null>(null);
   // Set when a session starts and by its clock; nothing reads it before.
@@ -82,7 +76,7 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
   // A new screen starts at the top.
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 });
-  }, [screen, session, playing]);
+  }, [screen, session, playing, channelId]);
 
   // The stored session, once the page runs in the browser.
   useEffect(() => {
@@ -105,7 +99,8 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
       let added = 0;
       for (const [index, handle] of handles.entries()) {
         setLoading(`Lade Kanäle … ${index + 1} von ${handles.length}`);
-        const result = await addSource(handle).catch(() => null);
+        const group = starterChannels.find((c) => c.handle === handle)?.group;
+        const result = await addSource(handle, group).catch(() => null);
         if (result?.ok) added++;
         await refresh();
       }
@@ -143,6 +138,7 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
     localStorage.removeItem(STORE);
     setSession(null);
     setPlaying(null);
+    setChannelId(null);
   };
 
   const markSeen = (video: Video) => {
@@ -159,9 +155,18 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
   const available = data.videos.filter((v) => !v.seen && (v.channelId === null || enabled.has(v.channelId)));
 
   let content: React.ReactNode;
-  if (screen === "library") {
+  if (screen === "groups") {
+    content = <GroupsScreen data={data} onBack={() => setScreen(session ? "time" : "library")} onChanged={refresh} />;
+  } else if (screen === "library") {
     content = (
-      <Library data={data} onBack={() => setScreen("time")} onChanged={refresh} onAddChannels={addChannels} busy={Boolean(loading)} />
+      <Library
+        data={data}
+        onBack={() => setScreen("time")}
+        onGroups={() => setScreen("groups")}
+        onChanged={refresh}
+        onAddChannels={addChannels}
+        busy={Boolean(loading)}
+      />
     );
   } else if (!session) {
     const fitNow = available.filter((v) => v.durationS <= minutes * 60).length;
@@ -179,7 +184,15 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
     );
   } else {
     const left = Math.max(0, session.total - (now - session.startedAt) / 1000);
-    const bar = <Countdown left={left} total={session.total} onEnd={end} onBack={playing ? () => setPlaying(null) : null} />;
+    const bar = (
+      <Countdown
+        left={left}
+        total={session.total}
+        onEnd={end}
+        onBack={playing ? () => setPlaying(null) : null}
+        onSettings={() => setScreen("groups")}
+      />
+    );
     if (playing) {
       content = (
         <>
@@ -191,40 +204,22 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
       // Only what still fits into the time left; the rest is never shown.
       // Newest first, as the loader sorts them.
       const fitting = available.filter((v) => v.durationS <= left);
-      const rows = [...enabled.entries(), [null, "Eigene Links"] as const]
-        .map(([id, title], index) => ({ id, title, tint: TINTS[index % TINTS.length], videos: fitting.filter((v) => v.channelId === id) }))
-        .filter((row) => row.videos.length > 0);
+      const openChannel = channelId ? data.channels.find((c) => c.id === channelId) : undefined;
       content = (
         <>
           {bar}
-          {rows.length > 0 ? (
-            <div className="flex flex-col pb-10">
-              <div className="flex items-baseline gap-3.5 px-5 pt-1 pb-5 lg:px-12 lg:pt-8 lg:pb-6">
-                <h2
-                  className={cn(
-                    display,
-                    "text-[13px] font-normal text-zinc-400 lg:text-[30px] lg:font-semibold lg:tracking-[-0.8px] lg:text-zinc-100",
-                  )}
-                >
-                  {fitting.length === 1 ? "1 Video passt noch" : `${fitting.length} Videos passen noch`}
-                  <span className="lg:hidden"> · neueste zuerst</span>
-                </h2>
-                <span className="hidden text-sm text-zinc-500 lg:inline">neueste zuerst</span>
-              </div>
-              <div className="flex flex-col gap-[26px] lg:gap-[34px]">
-                {rows.map((row, index) => (
-                  <ChannelRow
-                    key={row.id ?? "links"}
-                    title={row.title}
-                    tint={row.tint}
-                    videos={row.videos}
-                    index={index}
-                    now={now}
-                    onPick={setPlaying}
-                  />
-                ))}
-              </div>
-            </div>
+          {openChannel ? (
+            <ChannelScreen channel={openChannel} fitting={fitting} now={now} onPick={setPlaying} onBack={() => setChannelId(null)} />
+          ) : fitting.length > 0 ? (
+            <Overview
+              fitting={fitting}
+              channels={data.channels}
+              groups={data.groups}
+              now={now}
+              onPick={setPlaying}
+              onChannel={setChannelId}
+              onGroups={() => setScreen("groups")}
+            />
           ) : (
             <div className="zf-in flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-16 text-center">
               <ClockIcon className="size-11 text-[#FF8A5B]" strokeWidth={1.8} aria-hidden="true" />
@@ -400,7 +395,19 @@ function TimeScreen({
 }
 
 // The countdown at the top: a thin bar across the screen and the time left.
-function Countdown({ left, total, onEnd, onBack }: { left: number; total: number; onEnd: () => void; onBack: (() => void) | null }) {
+function Countdown({
+  left,
+  total,
+  onEnd,
+  onBack,
+  onSettings,
+}: {
+  left: number;
+  total: number;
+  onEnd: () => void;
+  onBack: (() => void) | null;
+  onSettings: () => void;
+}) {
   const time = (
     <span
       className={cn(display, "text-[52px] leading-none font-bold tracking-[-2px] tabular-nums lg:text-[34px] lg:tracking-[-1px]")}
@@ -441,9 +448,19 @@ function Countdown({ left, total, onEnd, onBack }: { left: number; total: number
             </span>
             {time}
           </div>
-          <button type="button" onClick={onEnd} className={pill}>
-            Beenden
-          </button>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={onSettings}
+              aria-label="Gruppen einstellen"
+              className={cn(pill, "w-10 justify-center border-transparent px-0")}
+            >
+              <SlidersHorizontalIcon className="size-[18px]" aria-hidden="true" />
+            </button>
+            <button type="button" onClick={onEnd} className={pill}>
+              Beenden
+            </button>
+          </div>
         </div>
       )}
 
@@ -466,97 +483,17 @@ function Countdown({ left, total, onEnd, onBack }: { left: number; total: number
           {time}
           <span className="text-sm text-zinc-400">übrig von {clock(total)}</span>
         </div>
-        <button type="button" onClick={onEnd} className={cn(pill, "justify-self-end")}>
-          Beenden
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// One channel: its name and a strip of its videos to scroll sideways, out
-// to the edge of the screen. On a desktop, arrows scroll it a page at a time.
-function ChannelRow({
-  title,
-  tint,
-  videos,
-  index,
-  now,
-  onPick,
-}: {
-  title: string;
-  tint: string;
-  videos: Video[];
-  index: number;
-  now: number;
-  onPick: (video: Video) => void;
-}) {
-  const strip = useRef<HTMLDivElement>(null);
-  const page = (direction: 1 | -1) => strip.current?.scrollBy({ left: direction * strip.current.clientWidth * 0.8, behavior: "smooth" });
-  const arrow =
-    "hidden size-9 items-center justify-center rounded-full border border-[#2A2A32] text-zinc-300 transition-colors hover:bg-[#1F1F26] lg:flex";
-  return (
-    <section
-      className="zf-in flex flex-col gap-3 lg:gap-3.5"
-      style={{ animationDelay: `${Math.min(index, 8) * 0.07}s` }}
-      aria-label={title}
-    >
-      <div className="flex items-center gap-2.5 px-5 lg:gap-3 lg:px-12">
-        <span
-          className={cn(
-            display,
-            "flex size-7 flex-none items-center justify-center rounded-full text-[13px] font-bold text-white lg:size-[30px] lg:text-sm",
-          )}
-          style={{ background: tint }}
-          aria-hidden="true"
-        >
-          {title.slice(0, 1).toUpperCase()}
-        </span>
-        <h3 className={cn(display, "min-w-0 truncate text-lg font-semibold tracking-[-0.2px] lg:text-xl")}>{title}</h3>
-        <span className="flex-none text-xs text-zinc-500 lg:text-[13px]">{videos.length}</span>
-        <div className="ml-auto flex gap-2">
-          <button type="button" onClick={() => page(-1)} aria-label={`${title}: zurück`} className={arrow}>
-            <ChevronLeftIcon className="size-4" aria-hidden="true" />
+        <div className="flex gap-2.5 justify-self-end">
+          <button type="button" onClick={onSettings} className={cn(pill, "gap-2")}>
+            <SlidersHorizontalIcon className="size-4" aria-hidden="true" />
+            Einstellungen
           </button>
-          <button type="button" onClick={() => page(1)} aria-label={`${title}: weiter`} className={arrow}>
-            <ChevronRightIcon className="size-4" aria-hidden="true" />
+          <button type="button" onClick={onEnd} className={pill}>
+            Beenden
           </button>
         </div>
       </div>
-      <div
-        ref={strip}
-        className="zf-strip flex snap-x snap-mandatory scroll-px-5 gap-3 overflow-x-auto px-5 pt-1 pb-1.5 lg:scroll-px-12 lg:gap-[18px] lg:px-12"
-      >
-        {videos.map((video) => {
-          const fresh = video.publishedAt !== null && now - Date.parse(video.publishedAt) < NEW_MS;
-          return (
-            <button
-              key={video.id}
-              type="button"
-              onClick={() => onPick(video)}
-              className="group flex w-[196px] flex-none snap-start flex-col gap-2 text-left lg:w-[264px] lg:gap-2.5"
-            >
-              <div className="zf-ease relative aspect-video w-full overflow-hidden rounded-xl bg-[#1F1F26] transition-[transform,box-shadow] duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_0_0_2px_#FF8A5B,0_16px_40px_#00000080] group-focus-visible:shadow-[0_0_0_2px_#FF8A5B] group-active:scale-[0.97] lg:rounded-[14px]">
-                {/* eslint-disable-next-line @next/next/no-img-element -- YouTube thumbnails */}
-                <img src={thumb(video.youtubeId)} alt="" loading="lazy" className="size-full object-cover" />
-                {fresh && (
-                  <span className="absolute top-2 left-2 rounded-[5px] bg-[#FF8A5B] px-1.5 py-0.5 text-[10px] font-bold text-[#1A0E08] lg:text-[11px]">
-                    NEU
-                  </span>
-                )}
-                <span className="absolute right-[7px] bottom-[7px] rounded-[5px] bg-black/80 px-1.5 py-0.5 text-[11px] font-semibold text-white lg:text-xs">
-                  {durationLabel(video.durationS)}
-                </span>
-                <span className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
-                  <PlayIcon className="size-9 fill-white text-white" aria-hidden="true" />
-                </span>
-              </div>
-              <span className="line-clamp-2 text-[13px] leading-snug font-medium text-zinc-200 lg:text-sm">{video.title}</span>
-            </button>
-          );
-        })}
-      </div>
-    </section>
+    </div>
   );
 }
 
