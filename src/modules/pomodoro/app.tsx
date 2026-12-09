@@ -817,7 +817,7 @@ function DrinkButton({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       className="flex h-7 cursor-pointer items-center gap-1.5 justify-self-center rounded-full bg-[#1f3a4a] px-3 text-xs font-medium text-[#cfe6f5]"
     >
-      <DropletIcon className="size-3.5" /> Schluck Wasser trinken · ok
+      <DropletIcon className="size-3.5" /> Schluck Wasser trinken
     </button>
   );
 }
@@ -840,7 +840,7 @@ function AirPill({ air, onStart, onEnd }: { air: NonNullable<AirState>; onStart:
   return (
     <button type="button" onClick={onEnd} className={cn(pill, "justify-self-center")}>
       <WindIcon className="size-3.5" />
-      {air.stage === "airing" ? `Fenster offen · ${clock(air.left)} · fertig` : "Fenster zu · ok"}
+      {air.stage === "airing" ? `Fenster offen · ${clock(air.left)} · fertig` : "Fenster zu"}
     </button>
   );
 }
