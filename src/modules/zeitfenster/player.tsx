@@ -4,6 +4,9 @@ import { useEffect, useRef } from "react";
 
 // The embedded YouTube player. It tells the page through the IFrame API's
 // messages when the video has played to the end.
+// The frame is sandboxed without allow-popups and allow-top-navigation, so
+// its links to youtube.com (the logo, the title, "Auf YouTube ansehen")
+// open nothing: the video can only be watched here.
 
 const YT = "https://www.youtube.com";
 
@@ -57,6 +60,7 @@ export function Player({ videoId, title, onEnded }: { videoId: string; title: st
       src={`${YT}/embed/${videoId}?autoplay=1&enablejsapi=1&playsinline=1&rel=0&modestbranding=1&origin=${encodeURIComponent(origin)}`}
       allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
       allowFullScreen
+      sandbox="allow-scripts allow-same-origin allow-presentation"
       referrerPolicy="strict-origin-when-cross-origin"
       onLoad={onLoad}
       className="aspect-video w-full border-0 bg-black"
