@@ -7,6 +7,8 @@ export type Channel = {
   id: string;
   title: string;
   handle: string | null;
+  thumbnail: string | null;
+  favorite: boolean;
   enabled: boolean;
   groupId: string | null;
   syncedAt: string | null;
@@ -34,7 +36,11 @@ export const zeitfensterLoaders = {
     const supabase = await createClient();
     const [{ data: groupRows }, { data: channelRows }, { data: videoRows }] = await Promise.all([
       supabase.from("zeitfenster_groups").select("id, name").order("position").order("created_at"),
-      supabase.from("zeitfenster_channels").select("id, title, handle, enabled, group_id, synced_at").order("position").order("created_at"),
+      supabase
+        .from("zeitfenster_channels")
+        .select("id, title, handle, thumbnail, favorite, enabled, group_id, synced_at")
+        .order("position")
+        .order("created_at"),
       supabase
         .from("zeitfenster_videos")
         .select("id, youtube_id, title, channel_title, channel_id, duration_s, published_at, seen_at")
@@ -56,6 +62,8 @@ export const zeitfensterLoaders = {
       id: row.id,
       title: row.title,
       handle: row.handle,
+      thumbnail: row.thumbnail,
+      favorite: row.favorite,
       enabled: row.enabled,
       groupId: row.group_id,
       syncedAt: row.synced_at,

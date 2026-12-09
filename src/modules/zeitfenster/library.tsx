@@ -83,7 +83,7 @@ export function Library({
         >
           <ChevronLeftIcon className="size-5" aria-hidden="true" />
         </button>
-        <span className="text-[13px] text-zinc-400">Zeitfenster</span>
+        <span className="text-[13px] text-zinc-400">TimeYourTube</span>
       </div>
 
       <h2 className={cn(display, "text-[28px] leading-tight font-semibold tracking-[-0.6px]")}>Deine Videos</h2>

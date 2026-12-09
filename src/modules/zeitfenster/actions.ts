@@ -2,7 +2,7 @@
 
 import { getCurrentUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { channelQuery, channelVideoIds, findChannel, videoDetails, YoutubeError, type VideoInfo } from "./youtube";
+import { channelQuery, channelThumbnails, channelVideoIds, findChannel, videoDetails, YoutubeError, type VideoInfo } from "./youtube";
 import { youtubeId } from "@/lib/youtube-id";
 
 // All writes go through the user's own Supabase client, so RLS enforces
@@ -98,6 +98,7 @@ export async function addSource(input: string, group?: string): Promise<Result> 
             title: channel.title.slice(0, 200),
             handle: channel.handle,
             uploads_playlist: channel.uploads,
+            thumbnail: channel.thumbnail,
             enabled: true,
           },
           { onConflict: "user_id,youtube_id" },
@@ -163,6 +164,19 @@ export async function syncChannels(force = false): Promise<Result & { added: num
     await ensureGroups(supabase);
     const channels = check(await supabase.from("zeitfenster_channels").select("id, synced_at").eq("enabled", true));
     const due = channels.filter((channel) => force || !channel.synced_at || Date.now() - Date.parse(channel.synced_at) > SYNC_EVERY_MS);
+    // Profile pictures for channels added before there were any (along
+    // with a sync, so not on every page open).
+    const missing =
+      due.length === 0 ? [] : check(await supabase.from("zeitfenster_channels").select("id, youtube_id").is("thumbnail", null));
+    if (missing.length > 0) {
+      const urls = await channelThumbnails(missing.map((c) => c.youtube_id));
+      await Promise.all(
+        missing.flatMap((c) => {
+          const url = urls.get(c.youtube_id);
+          return url ? [supabase.from("zeitfenster_channels").update({ thumbnail: url }).eq("id", c.id)] : [];
+        }),
+      );
+    }
     let added = 0;
     for (const channel of due) added += await syncOne(channel.id);
     return { ok: true, added, message: added ? `${added} neue ${added === 1 ? "Video" : "Videos"}.` : "Nichts Neues." };
@@ -174,6 +188,11 @@ export async function syncChannels(force = false): Promise<Result & { added: num
 export async function setChannelEnabled(id: string, enabled: boolean) {
   const supabase = await db();
   check(await supabase.from("zeitfenster_channels").update({ enabled }).eq("id", id));
+}
+
+export async function setChannelFavorite(id: string, favorite: boolean) {
+  const supabase = await db();
+  check(await supabase.from("zeitfenster_channels").update({ favorite }).eq("id", id));
 }
 
 // Deletes the channel and its videos.

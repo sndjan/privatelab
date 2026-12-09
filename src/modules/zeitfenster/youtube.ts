@@ -41,8 +41,18 @@ export function channelQuery(input: string): { forHandle: string } | { id: strin
 }
 
 type ChannelResponse = {
-  items?: { id: string; snippet: { title: string; customUrl?: string }; contentDetails: { relatedPlaylists: { uploads: string } } }[];
+  items?: {
+    id: string;
+    snippet: { title: string; customUrl?: string; thumbnails?: Record<string, { url: string } | undefined> };
+    contentDetails: { relatedPlaylists: { uploads: string } };
+  }[];
 };
+
+// The profile picture, if it is on one of YouTube's image hosts.
+function picture(thumbnails: Record<string, { url: string } | undefined> | undefined) {
+  const url = (thumbnails?.medium ?? thumbnails?.default)?.url ?? null;
+  return url && /^https:\/\/[A-Za-z0-9.-]+\.(ggpht|googleusercontent|ytimg)\.com\//.test(url) && url.length <= 500 ? url : null;
+}
 
 export async function findChannel(query: { forHandle: string } | { id: string }) {
   const data = await get<ChannelResponse>("channels", { part: "snippet,contentDetails", ...query });
@@ -53,7 +63,21 @@ export async function findChannel(query: { forHandle: string } | { id: string })
     title: item.snippet.title,
     handle: item.snippet.customUrl ?? ("forHandle" in query ? query.forHandle : null),
     uploads: item.contentDetails.relatedPlaylists.uploads,
+    thumbnail: picture(item.snippet.thumbnails),
   };
+}
+
+// Profile pictures of channels (UC… ids), 50 per call: id → URL.
+export async function channelThumbnails(ids: string[]) {
+  const result = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += 50) {
+    const data = await get<ChannelResponse>("channels", { part: "snippet", id: ids.slice(i, i + 50).join(","), maxResults: "50" });
+    for (const item of data.items ?? []) {
+      const url = picture(item.snippet.thumbnails);
+      if (url) result.set(item.id, url);
+    }
+  }
+  return result;
 }
 
 type PlaylistResponse = { items?: { contentDetails: { videoId: string } }[] };
