@@ -16,13 +16,16 @@ import {
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeftIcon, ChevronDownIcon, ChevronLeftIcon, GripVerticalIcon, PlusIcon, StarIcon, Trash2Icon } from "lucide-react";
+import { ArrowRightLeftIcon, ChevronDownIcon, GripVerticalIcon, PlusIcon, StarIcon, Trash2Icon } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { dataQuery } from "@/lib/query/data";
 import { cn } from "@/lib/utils";
 import { createGroup, deleteChannel, deleteGroup, renameGroup, saveLayout, setChannelFavorite } from "./actions";
+import { pinFor, ProBadge } from "./pro";
+import { setChannelMinDuration, setGroupDays } from "./pro-actions";
+import { ALL_DAYS, DAY_NAMES } from "./rules";
 import type { Channel, ZeitfensterState } from "./loaders";
 import { Avatar, GROUP_COLORS, NO_GROUP_COLOR } from "./overview";
 
@@ -52,15 +55,7 @@ const columnOf = (columns: Column[], id: string) =>
   columns.find((column) => column.id === id) ?? columns.find((column) => column.channelIds.includes(id));
 
 // Settings: which channel belongs to which group, by dragging.
-export function GroupsScreen({
-  data,
-  onBack,
-  onChanged,
-}: {
-  data: ZeitfensterState;
-  onBack: () => void;
-  onChanged: () => Promise<unknown>;
-}) {
+export function GroupsScreen({ data, pro, onChanged }: { data: ZeitfensterState; pro: boolean; onChanged: () => Promise<unknown> }) {
   const queryClient = useQueryClient();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -132,8 +127,20 @@ export function GroupsScreen({
     await onChanged();
   };
 
+  // Pro: rules per channel and group (with the lock of the rules).
+  const ruled = async (run: (pin: string | undefined) => Promise<{ ok: boolean; message: string }>) => {
+    const pin = await pinFor(data.settings.rules);
+    if (pin === null) return;
+    const result = await run(pin).catch(() => null);
+    if (!result?.ok) toast.error(result?.message ?? "Das hat nicht geklappt.");
+    else if (result.message !== "Gespeichert.") toast.success(result.message);
+    await onChanged();
+  };
+  const setMinDuration = (c: Channel, seconds: number) => ruled((pin) => setChannelMinDuration(c.id, seconds, pin));
+  const setDays = (groupId: string, days: number) => ruled((pin) => setGroupDays(groupId, days, pin));
+
   const targets = [...data.groups.map((g) => ({ id: g.id, name: g.name })), { id: NONE, name: "Ohne Gruppe" }];
-  const rowActions = { targets, moveTo, setFavorite, remove };
+  const rowActions = { targets, moveTo, setFavorite, remove, pro, setMinDuration };
 
   const onDragStart = ({ active }: DragStartEvent) => {
     setDragging(columnsFrom(data));
@@ -191,18 +198,6 @@ export function GroupsScreen({
 
   return (
     <div className="zf-screen flex flex-1 flex-col">
-      <div className="flex h-[60px] items-center justify-between border-[#16161B] pr-5 pl-2 lg:h-[76px] lg:border-b lg:px-12">
-        <button
-          type="button"
-          onClick={onBack}
-          className="flex h-11 items-center gap-1.5 rounded-full pr-3 text-sm font-medium text-zinc-300 hover:text-zinc-100 lg:gap-2"
-        >
-          <ChevronLeftIcon className="size-[22px] lg:size-5" aria-hidden="true" />
-          Zurück
-        </button>
-        <span className="text-[13px] text-zinc-400 lg:text-sm">Einstellungen</span>
-      </div>
-
       <div className="flex flex-col gap-1.5 px-5 pt-1 pb-5 lg:flex-row lg:items-end lg:justify-between lg:px-12 lg:pt-9 lg:pb-7">
         <div>
           <h2 className={cn(display, "text-[28px] font-semibold tracking-[-0.6px] lg:text-4xl lg:tracking-[-1px]")}>Gruppen</h2>
@@ -257,6 +252,8 @@ export function GroupsScreen({
               dragging={Boolean(dragging)}
               onChanged={onChanged}
               actions={rowActions}
+              days={data.groups.find((g) => g.id === column.id)?.days ?? ALL_DAYS}
+              onDays={pro && column.id !== NONE ? (days) => setDays(column.id, days) : undefined}
             />
           ))}
         </div>
@@ -273,6 +270,8 @@ function GroupColumn({
   dragging,
   onChanged,
   actions,
+  days,
+  onDays,
 }: {
   column: Column;
   color: string;
@@ -280,6 +279,8 @@ function GroupColumn({
   dragging: boolean;
   onChanged: () => Promise<unknown>;
   actions: RowActions;
+  days: number;
+  onDays?: (days: number) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
   const [editing, setEditing] = useState(false);
@@ -370,6 +371,28 @@ function GroupColumn({
           </div>
         )}
       </div>
+      {onDays && open && (
+        <div className="flex items-center gap-1 pb-1 pl-1" role="group" aria-label={`${column.name}: sichtbar an`}>
+          <ProBadge className="mr-1" />
+          {DAY_NAMES.map((name, i) => {
+            const on = Boolean(days & (1 << i));
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onDays(days ^ (1 << i))}
+                className={cn(
+                  "h-7 flex-1 rounded-md border text-[11px] font-semibold transition-colors",
+                  on ? "border-[#FF8A5B66] bg-[#FF8A5B1A] text-[#FFB08F]" : "border-[#1F1F26] text-zinc-600",
+                )}
+              >
+                {name}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {open && (
         <SortableContext items={column.channelIds} strategy={verticalListSortingStrategy}>
           {column.channelIds.map((id) => {
@@ -397,7 +420,11 @@ type RowActions = {
   moveTo: (id: string, groupId: string) => void;
   setFavorite: (channel: Channel) => void;
   remove: (channel: Channel) => void;
+  pro: boolean;
+  setMinDuration: (channel: Channel, seconds: number) => void;
 };
+
+const MIN_LENGTHS = [0, 300, 600, 1200, 1800];
 
 function SortableRow({ channel, column, actions }: { channel: Channel; column: string; actions: RowActions }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: channel.id });
@@ -450,19 +477,48 @@ function Row({
       <Avatar channel={channel} title={channel.title} className="size-8 text-sm lg:size-9 lg:text-[15px]" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm font-medium lg:text-[15px]">{channel.title}</span>
-        <span className="text-[11px] text-zinc-600">{channel.enabled ? `${channel.videoCount} Videos` : "pausiert"}</span>
+        <span className="text-[11px] text-zinc-600">
+          {channel.enabled ? `${channel.videoCount} Videos` : "pausiert"}
+          {actions?.pro && channel.minDurationS > 0 && <span className="text-[#FFB08F]"> · ab {channel.minDurationS / 60} Min</span>}
+        </span>
       </span>
       {actions && (
         <>
-          <button
-            type="button"
-            onClick={() => actions.setFavorite(channel)}
-            aria-pressed={channel.favorite}
-            aria-label={`${channel.title} als Favorit`}
-            className={cn(iconButton, channel.favorite ? "text-[#FF8A5B]" : "text-zinc-600 hover:text-zinc-300")}
-          >
-            <StarIcon className={cn("size-[17px]", channel.favorite && "fill-current")} aria-hidden="true" />
-          </button>
+          {actions.pro && (
+            <span
+              className={cn(
+                iconButton,
+                "relative text-[11px] font-bold",
+                channel.minDurationS ? "text-[#FF8A5B]" : "text-zinc-600 hover:text-zinc-300",
+              )}
+              title="Mindestlänge"
+            >
+              {channel.minDurationS ? `≥${channel.minDurationS / 60}` : "≥"}
+              <select
+                value={MIN_LENGTHS.includes(channel.minDurationS) ? channel.minDurationS : 0}
+                onChange={(event) => actions.setMinDuration(channel, Number(event.target.value))}
+                aria-label={`${channel.title}: nur Videos ab`}
+                className="absolute inset-0 cursor-pointer opacity-0"
+              >
+                {MIN_LENGTHS.map((s) => (
+                  <option key={s} value={s}>
+                    {s === 0 ? "Alle Längen" : `Nur ab ${s / 60} Min`}
+                  </option>
+                ))}
+              </select>
+            </span>
+          )}
+          {actions.pro && (
+            <button
+              type="button"
+              onClick={() => actions.setFavorite(channel)}
+              aria-pressed={channel.favorite}
+              aria-label={`${channel.title} als Favorit`}
+              className={cn(iconButton, channel.favorite ? "text-[#FF8A5B]" : "text-zinc-600 hover:text-zinc-300")}
+            >
+              <StarIcon className={cn("size-[17px]", channel.favorite && "fill-current")} aria-hidden="true" />
+            </button>
+          )}
           <span className={cn(iconButton, "relative text-zinc-600 focus-within:text-zinc-200 hover:text-zinc-300")}>
             <ArrowRightLeftIcon className="size-4" aria-hidden="true" />
             <select

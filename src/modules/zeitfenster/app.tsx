@@ -1,7 +1,17 @@
 "use client";
 
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { ArrowRightIcon, CheckIcon, ChevronLeftIcon, ClockIcon, HouseIcon, ListIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  ChartColumnIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ClockIcon,
+  HouseIcon,
+  ListIcon,
+  SettingsIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -10,30 +20,27 @@ import { cn } from "@/lib/utils";
 import { addSource, setSeen, syncChannels } from "./actions";
 import { Dial } from "./dial";
 import { fontVariables } from "./fonts";
-import { GroupsScreen } from "./groups";
 import { Library } from "./library";
 import type { Video, ZeitfensterState } from "./loaders";
 import { ChannelScreen, durationLabel, Overview } from "./overview";
 import { Player } from "./player";
+import { LockedView, PinDialogHost, PresetCards, ProBadge, ProBar, ProTeaser, StatsScreen } from "./pro";
+import { applyPending, endSession, recordWatch, startSession } from "./pro-actions";
+import { availability, DEFAULT_RULES, deviceLabel, sessionEnd, weekday } from "./rules";
+import { SettingsScreen, type SettingsTab } from "./settings";
 import { starterChannels } from "./starter";
 import "./zeitfenster.css";
 
 const display = "font-[family-name:var(--font-zf-display)]";
 const PRESETS = [10, 20, 30, 45, 60];
-const STORE = "zeitfenster-session";
 const STARTER_STORE = "zeitfenster-starter";
+// Free: only this many channels count.
+export const FREE_CHANNELS = 5;
 
-// A running session: when it started and how many seconds it had. Kept in
-// the browser, so a reload keeps the countdown going.
-type Session = { startedAt: number; total: number };
-
-function loadSession(): Session | null {
-  try {
-    const value = JSON.parse(localStorage.getItem(STORE) ?? "null") as Session | null;
-    if (value && Number.isFinite(value.startedAt) && Number.isFinite(value.total)) return value;
-  } catch {}
-  return null;
-}
+// A running session: when it started, how many seconds it had and which
+// groups it shows (null: all). Saved in the account, so every device and a
+// reload see the same countdown; id is null until it is saved.
+type Session = { id: string | null; startedAt: number; total: number; groupIds: string[] | null };
 
 const pill =
   "flex h-10 items-center rounded-full border border-[#2A2A32] px-4 text-[13px] font-medium text-zinc-300 transition-colors hover:bg-[#17171C] active:scale-95 lg:h-[42px] lg:px-5 lg:text-sm";
@@ -46,17 +53,24 @@ export function ZeitfensterApp() {
 
 function ZeitfensterView({ data }: { data: ZeitfensterState }) {
   const queryClient = useQueryClient();
-  const [screen, setScreen] = useState<"time" | "library" | "groups">("time");
+  const [screen, setScreen] = useState<"time" | "library" | "settings" | "stats">("time");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("channels");
   // In a session: the channel whose videos are open, if any.
   const [channelId, setChannelId] = useState<string | null>(null);
   const [minutes, setMinutes] = useState(25);
+  const [presetId, setPresetId] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
-  // Set when a session starts and by its clock; nothing reads it before.
+  // Set once the page runs in the browser, then by the clock.
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState<Video | null>(null);
+  const playStart = useRef(0);
   const [loading, setLoading] = useState<string | null>(null);
   const refresh = useCallback(() => queryClient.invalidateQueries({ queryKey: ["zeitfenster"] }), [queryClient]);
   const scroller = useRef<HTMLDivElement>(null);
+  const glow = useRef<HTMLDivElement>(null);
+
+  const pro = data.settings.pro;
+  const rules = pro ? data.settings.rules : DEFAULT_RULES;
 
   // The module covers the whole screen: the page behind it doesn't scroll.
   useEffect(() => {
@@ -71,22 +85,41 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
   // A new screen starts at the top.
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 });
-  }, [screen, session, playing, channelId]);
+  }, [screen, session?.startedAt, playing, channelId]);
 
-  // The stored session, once the page runs in the browser.
   useEffect(() => {
-    const stored = loadSession();
-    if (!stored || stored.startedAt + stored.total * 1000 <= Date.now()) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from localStorage after hydration
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the clock starts after hydration
     setNow(Date.now());
-    setSession(stored);
-  }, []);
-
-  useEffect(() => {
-    if (!session) return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
+    const timer = setInterval(() => setNow(Date.now()), session ? 250 : 1000);
     return () => clearInterval(timer);
   }, [session]);
+
+  // A session running in the account (also one started on another device)
+  // is picked up; one ended elsewhere stops here too.
+  useEffect(() => {
+    const t = Date.now();
+    if (!session) {
+      const running = data.sessions.find((s) => !s.endedAt && sessionEnd(s) > t);
+      if (running) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- follows the saved sessions
+        setSession({ id: running.id, startedAt: Date.parse(running.startedAt), total: running.totalS, groupIds: running.groupIds });
+      }
+    } else if (session.id && data.sessions.find((s) => s.id === session.id)?.endedAt) {
+      setSession(null);
+      setPlaying(null);
+    }
+  }, [data.sessions, session]);
+
+  // A loosened rule whose wait is over applies now.
+  const applied = useRef(false);
+  useEffect(() => {
+    const at = data.settings.pendingAt;
+    if (applied.current || !at || now < Date.parse(at)) return;
+    applied.current = true;
+    void applyPending()
+      .then(refresh)
+      .finally(() => (applied.current = false));
+  }, [data.settings.pendingAt, now, refresh]);
 
   // Adds channels one after the other (each loads its videos), with progress.
   const addChannels = useCallback(
@@ -123,24 +156,53 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
     });
   }, [data.hasKey, data.channels.length, data.videos.length, refresh, addChannels]);
 
+  const availability_ = now ? availability(rules, data.sessions, now) : null;
+  const maxMinutes = availability_?.ok ? Math.max(1, Math.floor(availability_.maxS / 60)) : 60;
+  const chosen = Math.min(minutes, maxMinutes);
+  const preset = pro ? data.presets.find((p) => p.id === presetId) : undefined;
+
   const start = () => {
-    const next = { startedAt: Date.now(), total: minutes * 60 };
-    localStorage.setItem(STORE, JSON.stringify(next));
-    setNow(next.startedAt);
+    if (availability_ && !availability_.ok) return;
+    const startedAt = Date.now();
+    const groupIds = preset && preset.groupIds.length ? preset.groupIds : null;
+    const next: Session = { id: null, startedAt, total: chosen * 60, groupIds };
+    setNow(startedAt);
     setSession(next);
+    startSession(next.total, groupIds, deviceLabel(navigator.userAgent))
+      .then((row) => {
+        setSession((s) => (s && s.startedAt === startedAt ? { ...s, id: row.id } : s));
+        return refresh();
+      })
+      .catch(() => toast.error("Die Session ließ sich nicht speichern."));
   };
   const end = () => {
-    localStorage.removeItem(STORE);
+    const id = session?.id;
+    if (id) {
+      const endedAt = new Date().toISOString();
+      queryClient.setQueryData(dataQuery("zeitfenster", "state").queryKey, (old) =>
+        old ? { ...old, sessions: old.sessions.map((s) => (s.id === id ? { ...s, endedAt } : s)) } : old,
+      );
+      void endSession(id).then(refresh);
+    }
     setSession(null);
     setPlaying(null);
     setChannelId(null);
+    setPresetId(null);
   };
 
-  const markSeen = (video: Video) => {
+  const play = (video: Video) => {
+    playStart.current = Date.now();
+    setPlaying(video);
+  };
+  // Leaving the player: the time played counts for the statistics.
+  const closePlayer = (video: Video, seen: boolean) => {
+    const seconds = (Date.now() - playStart.current) / 1000;
+    if (seconds >= 5) void recordWatch(video.id, seconds).catch(() => {});
+    setPlaying(null);
+    if (!seen) return;
     queryClient.setQueryData(dataQuery("zeitfenster", "state").queryKey, (old) =>
       old ? { ...old, videos: old.videos.map((v) => (v.id === video.id ? { ...v, seen: true } : v)) } : old,
     );
-    setPlaying(null);
     setSeen(video.id, true)
       .then(refresh)
       .catch(() => toast.error("Speichern hat nicht geklappt."));
@@ -170,35 +232,111 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
     });
   };
 
-  const enabled = new Map(data.channels.filter((c) => c.enabled).map((c) => [c.id, c.title]));
-  const available = data.videos.filter((v) => !v.seen && (v.channelId === null || enabled.has(v.channelId)));
+  // Which channels count: in Free only the first few; with Pro, groups
+  // hidden today and the groups of the session's preset are left out.
+  const today = now ? weekday(now) : -1;
+  const hiddenGroups = new Set(pro && today >= 0 ? data.groups.filter((g) => !(g.days & (1 << today))).map((g) => g.id) : []);
+  const sessionGroups = session?.groupIds ?? (screen === "time" && preset?.groupIds.length ? preset.groupIds : null);
+  const counted = (pro ? data.channels : data.channels.slice(0, FREE_CHANNELS)).filter(
+    (c) =>
+      c.enabled &&
+      !(c.groupId && hiddenGroups.has(c.groupId)) &&
+      (!sessionGroups || (c.groupId !== null && sessionGroups.includes(c.groupId))),
+  );
+  const channelById = new Map(counted.map((c) => [c.id, c]));
+  const shownChannels = pro ? counted : counted.map((c) => ({ ...c, favorite: false }));
+  const available = data.videos.filter((v) => {
+    if (v.seen) return false;
+    if (v.channelId === null) return !sessionGroups;
+    const channel = channelById.get(v.channelId);
+    return Boolean(channel) && (!pro || v.durationS >= channel!.minDurationS);
+  });
+
+  const openSettings = (tab: SettingsTab) => {
+    setSettingsTab(tab);
+    setScreen("settings");
+  };
+  const back = () => setScreen("time");
 
   let content: React.ReactNode;
-  if (screen === "groups") {
-    content = <GroupsScreen data={data} onBack={() => setScreen(session ? "time" : "library")} onChanged={refresh} />;
+  if (screen === "settings") {
+    content = <SettingsScreen data={data} now={now} tab={settingsTab} onTab={setSettingsTab} onBack={back} onChanged={refresh} />;
+  } else if (screen === "stats") {
+    content = (
+      <div className="zf-screen flex flex-1 flex-col">
+        <div className="flex h-[60px] items-center justify-between pr-5 pl-2 lg:h-[72px] lg:border-b lg:border-[#16161B] lg:px-12">
+          <button
+            type="button"
+            onClick={back}
+            className="flex h-11 items-center gap-1.5 rounded-full pr-3 text-sm font-medium text-zinc-300 hover:text-zinc-100"
+          >
+            <ChevronLeftIcon className="size-[22px] lg:size-5" aria-hidden="true" />
+            Zurück
+          </button>
+          <ProBadge />
+        </div>
+        <div className="px-5 pb-12 lg:px-12 lg:pt-6">
+          <h2 className={cn(display, "mb-4 text-[28px] font-semibold tracking-[-0.6px] lg:text-4xl")}>Statistik</h2>
+          {pro ? (
+            <StatsScreen data={data} now={now} />
+          ) : (
+            <ProTeaser
+              title="Statistik"
+              points={["Wochenübersicht nach Gruppen", "Serien: Tage am Stück im Limit", "Monatsrückblick mit Lieblingskanälen"]}
+            />
+          )}
+        </div>
+      </div>
+    );
   } else if (screen === "library") {
     content = (
       <Library
         data={data}
-        onBack={() => setScreen("time")}
-        onGroups={() => setScreen("groups")}
+        onBack={back}
+        onGroups={() => openSettings("channels")}
         onChanged={refresh}
         onAddChannels={addChannels}
         busy={Boolean(loading)}
+        freeLimit={pro ? null : FREE_CHANNELS}
       />
     );
   } else if (!session) {
-    const fitNow = available.filter((v) => v.durationS <= minutes * 60).length;
+    const fitNow = available.filter((v) => v.durationS <= chosen * 60).length;
     const fitText =
       data.videos.length === 0 ? "Noch keine Videos in deiner Liste" : fitNow === 1 ? "1 Video passt rein" : `${fitNow} Videos passen rein`;
+    const limitText =
+      pro && availability_?.ok && (rules.dailyLimitMin !== null || rules.to !== null) && maxMinutes < 60
+        ? `Heute noch ${maxMinutes} Min möglich`
+        : null;
     content = (
       <TimeScreen
-        minutes={minutes}
-        setMinutes={setMinutes}
-        fitText={fitText}
+        minutes={chosen}
+        setMinutes={(m) => {
+          setMinutes(m);
+          setPresetId(null);
+        }}
+        fitText={limitText ? `${fitText} · ${limitText}` : fitText}
         hasVideos={data.videos.length > 0}
         onStart={start}
+        startLabel={preset ? `${preset.name} starten` : undefined}
         onLibrary={() => setScreen("library")}
+        onStats={() => setScreen("stats")}
+        onSettings={() => openSettings(pro ? "rules" : "channels")}
+        locked={availability_ && !availability_.ok ? <LockedView availability={availability_} rules={rules} now={now} /> : null}
+        presets={
+          pro ? (
+            <PresetCards
+              data={data}
+              selected={presetId}
+              onPick={(id) => {
+                setPresetId(id);
+                const p = data.presets.find((x) => x.id === id);
+                if (p) setMinutes(p.minutes);
+              }}
+              onNew={() => openSettings("presets")}
+            />
+          ) : null
+        }
       />
     );
   } else {
@@ -209,22 +347,22 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
         total={session.total}
         playing={Boolean(playing)}
         onEnd={end}
-        onBack={playing ? () => setPlaying(null) : null}
-        onSettings={() => setScreen("groups")}
+        onBack={playing ? () => closePlayer(playing, false) : null}
+        onSettings={() => openSettings("channels")}
       />
     );
     if (playing) {
       content = (
         <>
           {bar}
-          <PlayerScreen video={playing} onSeen={() => markSeen(playing)} onBack={() => setPlaying(null)} />
+          <PlayerScreen video={playing} onSeen={() => closePlayer(playing, true)} onBack={() => closePlayer(playing, false)} />
         </>
       );
     } else {
       // Only what still fits into the time left; the rest is never shown.
       // Newest first, as the loader sorts them.
       const fitting = available.filter((v) => v.durationS <= left);
-      const openChannel = channelId ? data.channels.find((c) => c.id === channelId) : undefined;
+      const openChannel = channelId ? shownChannels.find((c) => c.id === channelId) : undefined;
       content = (
         <>
           {bar}
@@ -233,20 +371,20 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
               channel={openChannel}
               fitting={fitting}
               now={now}
-              onPick={setPlaying}
+              onPick={play}
               onSeen={tickOff}
               onBack={() => setChannelId(null)}
             />
           ) : fitting.length > 0 ? (
             <Overview
               fitting={fitting}
-              channels={data.channels}
-              groups={data.groups}
+              channels={shownChannels}
+              groups={data.groups.filter((g) => !hiddenGroups.has(g.id))}
               now={now}
-              onPick={setPlaying}
+              onPick={play}
               onSeen={tickOff}
               onChannel={setChannelId}
-              onGroups={() => setScreen("groups")}
+              onGroups={() => openSettings("channels")}
             />
           ) : (
             <div className="zf-in flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-16 text-center">
@@ -274,13 +412,32 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
   return (
     <div
       ref={scroller}
+      onPointerMove={(event) => {
+        // A soft light follows the mouse.
+        if (event.pointerType !== "mouse" || !glow.current) return;
+        glow.current.style.setProperty("--zf-x", `${event.clientX}px`);
+        glow.current.style.setProperty("--zf-y", `${event.clientY}px`);
+        glow.current.style.opacity = "1";
+      }}
+      onPointerLeave={() => {
+        if (glow.current) glow.current.style.opacity = "0";
+      }}
       className={cn(
         fontVariables,
         "fixed inset-0 z-40 overflow-x-hidden overflow-y-auto overscroll-contain bg-[#0A0A0C] font-[family-name:var(--font-zf-body)] text-zinc-100",
         "pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]",
       )}
     >
-      <div className="relative flex min-h-full flex-col">
+      <div
+        ref={glow}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 opacity-0 transition-opacity duration-500"
+        style={{
+          background: "radial-gradient(520px circle at var(--zf-x, 50%) var(--zf-y, 50%), rgba(255, 138, 91, 0.07), transparent 70%)",
+        }}
+      />
+      <ProBar pro={pro} />
+      <div className="relative flex min-h-[calc(100%-36px)] flex-col">
         {loading && (
           <div className="flex items-center gap-2 border-b border-[#16161B] px-5 py-2.5 text-xs text-zinc-300 lg:px-12">
             <span className="zf-pulse size-2 rounded-full bg-[#FF8A5B]" />
@@ -289,6 +446,7 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
         )}
         {content}
       </div>
+      <PinDialogHost />
     </div>
   );
 }
@@ -312,14 +470,25 @@ function TimeScreen({
   fitText,
   hasVideos,
   onStart,
+  startLabel,
   onLibrary,
+  onStats,
+  onSettings,
+  locked,
+  presets: presetCards,
 }: {
   minutes: number;
   setMinutes: (minutes: number) => void;
   fitText: string;
   hasVideos: boolean;
   onStart: () => void;
+  startLabel?: string;
   onLibrary: () => void;
+  onStats: () => void;
+  onSettings: () => void;
+  // With Pro: shown instead of the dial while a rule blocks watching.
+  locked: React.ReactNode;
+  presets: React.ReactNode;
 }) {
   const presets = (
     <div className="flex justify-center gap-2 lg:justify-start lg:gap-2.5">
@@ -344,9 +513,9 @@ function TimeScreen({
     <button
       type="button"
       onClick={onStart}
-      className="flex h-[58px] w-full items-center justify-center gap-2.5 rounded-full bg-[#FF8A5B] text-base font-semibold text-[#1A0E08] shadow-[0_12px_34px_#FF8A5B55] transition-transform hover:brightness-105 active:scale-[0.98] lg:h-[60px] lg:w-auto lg:px-[34px] lg:text-[17px]"
+      className="flex h-[58px] w-full items-center justify-center flex-none gap-2.5 rounded-full bg-[#FF8A5B] text-base font-semibold whitespace-nowrap text-[#1A0E08] shadow-[0_12px_34px_#FF8A5B55] transition-transform hover:brightness-105 active:scale-[0.98] lg:h-[60px] lg:w-auto lg:px-[34px] lg:text-[17px]"
     >
-      Los geht’s
+      {startLabel ?? "Los geht’s"}
       <ArrowRightIcon className="size-[18px] lg:size-5" strokeWidth={2.5} aria-hidden="true" />
     </button>
   ) : (
@@ -374,54 +543,79 @@ function TimeScreen({
           </Link>
           <Logo />
         </div>
-        <button
-          type="button"
-          onClick={onLibrary}
-          aria-label="Deine Videos"
-          className={cn(pill, "w-11 justify-center border-transparent px-0 lg:w-auto lg:gap-2 lg:border-[#2A2A32] lg:px-[18px]")}
-        >
-          <ListIcon className="size-[22px] lg:size-[18px]" aria-hidden="true" />
-          <span className="hidden lg:inline">Deine Videos</span>
-        </button>
+        <div className="-mr-2.5 flex items-center gap-1 lg:mr-0 lg:gap-2">
+          <button
+            type="button"
+            onClick={onStats}
+            aria-label="Statistik"
+            className={cn(pill, "w-11 justify-center border-transparent px-0 lg:w-auto lg:gap-2 lg:border-[#2A2A32] lg:px-[18px]")}
+          >
+            <ChartColumnIcon className="size-[22px] lg:size-[18px]" aria-hidden="true" />
+            <span className="hidden lg:inline">Statistik</span>
+          </button>
+          <button
+            type="button"
+            onClick={onLibrary}
+            aria-label="Deine Videos"
+            className={cn(pill, "w-11 justify-center border-transparent px-0 lg:w-auto lg:gap-2 lg:border-[#2A2A32] lg:px-[18px]")}
+          >
+            <ListIcon className="size-[22px] lg:size-[18px]" aria-hidden="true" />
+            <span className="hidden lg:inline">Deine Videos</span>
+          </button>
+          <button
+            type="button"
+            onClick={onSettings}
+            aria-label="Einstellungen"
+            className={cn(pill, "w-11 justify-center border-transparent px-0 lg:w-[42px] lg:border-[#2A2A32] lg:px-0")}
+          >
+            <SettingsIcon className="size-[22px] lg:size-[18px]" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
-      <div className="relative flex flex-1 flex-col lg:grid lg:grid-cols-2 lg:items-center lg:gap-16 lg:px-24">
-        <div className="zf-in px-6 pt-9 text-center lg:order-2 lg:max-w-[520px] lg:p-0 lg:text-left">
-          <h2
-            className={cn(
-              display,
-              "text-[34px] leading-[1.05] font-semibold tracking-[-1px] lg:text-[68px] lg:leading-none lg:tracking-[-2.5px]",
-            )}
-          >
-            Wie viel Zeit
-            <br /> hast du?
-          </h2>
-          <p className="mt-2.5 text-sm text-zinc-400 lg:mt-4 lg:text-lg lg:leading-relaxed">
-            <span className="lg:hidden">Dreh am Ring.</span>
-            <span className="hidden lg:inline">
-              Dreh am Ring oder tipp eine Zeit an. Danach siehst du nur noch Videos, die in deine Restzeit passen.
-            </span>
-          </p>
-          <div className="mt-7 hidden flex-col gap-7 lg:flex">
-            {presets}
-            <div className="flex items-center gap-5">
-              {startButton}
-              <span className="text-[15px] text-zinc-400">{fitText}</span>
+      {locked ? (
+        <div className="relative flex flex-1 flex-col items-center justify-center px-6 py-10">{locked}</div>
+      ) : (
+        <div className="relative flex flex-1 flex-col lg:grid lg:grid-cols-2 lg:items-center lg:gap-16 lg:px-24">
+          <div className="zf-in px-6 pt-9 text-center lg:order-2 lg:max-w-[520px] lg:p-0 lg:text-left">
+            <h2
+              className={cn(
+                display,
+                "text-[34px] leading-[1.05] font-semibold tracking-[-1px] lg:text-[68px] lg:leading-none lg:tracking-[-2.5px]",
+              )}
+            >
+              Wie viel Zeit
+              <br /> hast du?
+            </h2>
+            <p className="mt-2.5 text-sm text-zinc-400 lg:mt-4 lg:text-lg lg:leading-relaxed">
+              <span className="lg:hidden">Dreh am Ring.</span>
+              <span className="hidden lg:inline">
+                Dreh am Ring oder tipp eine Zeit an. Danach siehst du nur noch Videos, die in deine Restzeit passen.
+              </span>
+            </p>
+            <div className="mt-7 hidden flex-col gap-7 lg:flex">
+              {presetCards}
+              {presets}
+              <div className="flex items-center gap-5">
+                {startButton}
+                <span className="text-[15px] text-zinc-400">{fitText}</span>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="mt-[26px] lg:order-1 lg:mt-0">
-          <Dial minutes={minutes} onChange={setMinutes} className="w-[min(320px,82vw)] lg:w-[480px]" />
-        </div>
+          <div className="mt-[26px] lg:order-1 lg:mt-0">
+            <Dial minutes={minutes} onChange={setMinutes} className="w-[min(320px,82vw)] lg:w-[480px]" />
+          </div>
 
-        <div className="mt-[22px] lg:hidden">{presets}</div>
-        <div className="min-h-6 flex-1 lg:hidden" />
-        <div className="flex flex-col gap-3 px-5 pb-[34px] lg:hidden">
-          <span className="text-center text-[13px] text-zinc-400">{fitText}</span>
-          {startButton}
+          <div className="mt-[22px] lg:hidden">{presets}</div>
+          {presetCards && <div className="mt-5 px-5 lg:hidden">{presetCards}</div>}
+          <div className="min-h-6 flex-1 lg:hidden" />
+          <div className="flex flex-col gap-3 px-5 pb-[34px] lg:hidden">
+            <span className="text-center text-[13px] text-zinc-400">{fitText}</span>
+            {startButton}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
