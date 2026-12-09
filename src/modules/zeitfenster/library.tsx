@@ -71,7 +71,7 @@ export function Library({
   const channelName = new Map(data.channels.map((c) => [c.id, c.title]));
 
   return (
-    <div className="zf-screen flex flex-1 flex-col gap-3.5 p-6 lg:p-10">
+    <div className="zf-screen mx-auto flex w-full max-w-6xl flex-1 flex-col gap-3.5 px-5 pt-3.5 pb-10 lg:px-12 lg:pt-6">
       <div className="flex h-11 items-center gap-3">
         <button
           type="button"

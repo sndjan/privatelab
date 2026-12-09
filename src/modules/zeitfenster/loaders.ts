@@ -19,6 +19,7 @@ export type Video = {
   channelTitle: string;
   channelId: string | null;
   durationS: number;
+  publishedAt: string | null;
   seen: boolean;
 };
 
@@ -31,7 +32,7 @@ export const zeitfensterLoaders = {
       supabase.from("zeitfenster_channels").select("id, title, handle, enabled, synced_at").order("created_at"),
       supabase
         .from("zeitfenster_videos")
-        .select("id, youtube_id, title, channel_title, channel_id, duration_s, seen_at")
+        .select("id, youtube_id, title, channel_title, channel_id, duration_s, published_at, seen_at")
         .order("published_at", { ascending: false, nullsFirst: false })
         .order("created_at", { ascending: false })
         .limit(5000),
@@ -43,6 +44,7 @@ export const zeitfensterLoaders = {
       channelTitle: row.channel_title,
       channelId: row.channel_id,
       durationS: row.duration_s,
+      publishedAt: row.published_at,
       seen: row.seen_at !== null,
     }));
     const channels: Channel[] = (channelRows ?? []).map((row) => ({

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
 
 // The time picker: a ring you turn with a finger (1 to 60 minutes), with a
 // tick for every minute. It glides to a new value from the buttons and
@@ -30,7 +31,8 @@ const ticks = Array.from({ length: 60 }, (_, i) => {
   };
 });
 
-export function Dial({ minutes, onChange }: { minutes: number; onChange: (minutes: number) => void }) {
+// className sets its size (a square); the drawing scales with it.
+export function Dial({ minutes, onChange, className }: { minutes: number; onChange: (minutes: number) => void; className?: string }) {
   const [dragging, setDragging] = useState(false);
   const last = useRef(minutes);
   useEffect(() => {
@@ -58,7 +60,7 @@ export function Dial({ minutes, onChange }: { minutes: number; onChange: (minute
   const transition = dragging ? "none" : `stroke-dashoffset 0.45s ${EASE}, transform 0.45s ${EASE}`;
 
   return (
-    <div className="relative mx-auto" style={{ width: SIZE, height: SIZE }}>
+    <div className={cn("relative mx-auto aspect-square", className)}>
       <label htmlFor="zf-minutes" className="sr-only">
         Zeit in Minuten
       </label>
@@ -83,8 +85,8 @@ export function Dial({ minutes, onChange }: { minutes: number; onChange: (minute
         onPointerUp={() => setDragging(false)}
         onPointerCancel={() => setDragging(false)}
       >
-        <div className="zf-glow absolute inset-10 rounded-full bg-[#FF8A5B] opacity-40 blur-[48px]" />
-        <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} className="absolute inset-0">
+        <div className="zf-glow absolute inset-[16%] rounded-full bg-[#FF8A5B] opacity-40 blur-[48px] lg:blur-[70px]" />
+        <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className="absolute inset-0 size-full">
           {ticks.map((tick) => (
             <line
               key={tick.i}
@@ -124,10 +126,10 @@ export function Dial({ minutes, onChange }: { minutes: number; onChange: (minute
           </g>
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-          <span className="font-[family-name:var(--font-zf-display)] text-[84px] leading-none font-bold tracking-[-4px] tabular-nums">
+          <span className="font-[family-name:var(--font-zf-display)] text-[92px] leading-none font-bold tracking-[-4px] tabular-nums lg:text-[136px] lg:tracking-[-6px]">
             {minutes}
           </span>
-          <span className="mt-1.5 text-sm text-zinc-400">Minuten</span>
+          <span className="mt-1.5 text-sm text-zinc-400 lg:text-base">Minuten</span>
         </div>
       </div>
     </div>
