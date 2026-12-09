@@ -1,6 +1,7 @@
 // The Pomodoro's sounds, made with Web Audio so no audio file is needed:
 // a bell when a phase ends, a soft rising chime for the 20-20-20 rule (falling
-// again when the 20 seconds are over) and a water drop for drinking. Browsers
+// again when the 20 seconds are over), a water drop for drinking and a gust of
+// wind for airing the room. Browsers
 // only let a page make sound after a tap or click, so `unlockSound` is called
 // from the buttons. Volumes go from 0 to 100.
 
@@ -98,6 +99,39 @@ export function playDrink(volume: number) {
       oscillator.start(start);
       oscillator.stop(start + 0.3);
     }
+  });
+}
+
+// Time to air the room: a soft gust of wind (noise through a sweeping filter), then two warm notes.
+export function playAir(volume: number) {
+  withVolume(volume, (ctx, out, at) => {
+    const seconds = 1.4;
+    const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * seconds), ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.Q.value = 1.2;
+    filter.frequency.setValueAtTime(300, at);
+    filter.frequency.exponentialRampToValueAtTime(1400, at + 0.7);
+    filter.frequency.exponentialRampToValueAtTime(500, at + seconds);
+    const envelope = ctx.createGain();
+    envelope.gain.setValueAtTime(0.0001, at);
+    envelope.gain.exponentialRampToValueAtTime(0.5, at + 0.5);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
+    noise.connect(filter).connect(envelope).connect(out);
+    noise.start(at);
+    noise.stop(at + seconds);
+    [523, 784].forEach((frequency, i) => tone(ctx, out, at + 0.9 + i * 0.25, frequency, 0.32, 1.1, 0.03));
+  });
+}
+
+// The window can be closed again: two low notes going down.
+export function playAirDone(volume: number) {
+  withVolume(volume, (ctx, out, at) => {
+    [784, 523, 392].forEach((frequency, i) => tone(ctx, out, at + i * 0.25, frequency, 0.32, 1, 0.03));
   });
 }
 

@@ -46,6 +46,9 @@ export type Settings = {
   // 20-20-20 rule: every 20 minutes look 20 seconds at something 20 feet (6 m) away.
   eyes: Reminder;
   drink: Reminder;
+  // Air the room: a prompt every `every` minutes, then a countdown that is
+  // started by hand and lasts as long as the month asks (see air.ts).
+  air: Reminder;
   // Reminders only count while the timer runs, so a paused timer stays quiet.
   remindersWithTimer: boolean;
   notify: boolean;
@@ -61,6 +64,7 @@ export const defaultSettings: Settings = {
   timerVolume: 70,
   eyes: { on: false, every: 20, volume: 50 },
   drink: { on: false, every: 10, volume: 50 },
+  air: { on: false, every: 60, volume: 50 },
   remindersWithTimer: true,
   notify: false,
   music: { station: "lofi", custom: "", volume: 40, pauseInBreaks: true, miniVideo: false, miniLayout: "overlay" },
@@ -109,6 +113,7 @@ function parseSettings(raw: unknown): Settings {
     timerVolume: num(s.timerVolume, 0, 100, d.timerVolume),
     eyes: parseReminder(s.eyes, d.eyes),
     drink: parseReminder(s.drink, d.drink),
+    air: parseReminder(s.air, d.air),
     remindersWithTimer: typeof s.remindersWithTimer === "boolean" ? s.remindersWithTimer : d.remindersWithTimer,
     notify: typeof s.notify === "boolean" ? s.notify : d.notify,
     music: parseMusic(s.music),

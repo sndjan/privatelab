@@ -12,6 +12,7 @@ import {
   SkipForwardIcon,
   VideoOffIcon,
   Volume2Icon,
+  WindIcon,
   XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -24,7 +25,8 @@ import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { stationName, stations, stationVideo, YoutubePlayer } from "./music";
 import { usePopout } from "./popout";
-import { notify, playBell, playDrink, playEyes, playEyesDone, playTick, ticker, unlockSound } from "./sound";
+import { airMonth, airWhy } from "./air";
+import { notify, playAir, playAirDone, playBell, playDrink, playEyes, playEyesDone, playTick, ticker, unlockSound } from "./sound";
 import {
   adjustTimer,
   clock,
@@ -48,6 +50,9 @@ import {
 const LEAD_IN_MS = 5_000;
 const LOOK_AWAY_MS = 20_000;
 const DRINK_BANNER_MS = 12_000;
+// "Fenster zu" stays this long; "Später" asks again after this many minutes.
+const AIR_DONE_MS = 30_000;
+const AIR_LATER_MIN = 10;
 // The music gets quieter this long before a reminder or the end of a phase,
 // stays down while the sound plays, and comes back after.
 const DUCK_BEFORE_MS = 2_500;
@@ -69,9 +74,11 @@ const layoutHints: Record<MiniLayout, string> = {
 const phaseColor: Record<Phase, string> = { focus: "#ef6a4c", short: "#5cc398", long: "#7cb8e8" };
 const EYES_COLOR = "#8cc7ee";
 
-type Elapsed = { eyes: number; drink: number };
+type Elapsed = { eyes: number; drink: number; air: number };
 // The 20-20-20 break: the countdown runs until `start`, looking away until `end`.
 type Look = { start: number; end: number };
+// Airing the room: asked, waiting for Start; the window open until `end`; or over, shown until `until`.
+type Air = { stage: "due" } | { stage: "airing"; start: number; end: number } | { stage: "done"; until: number };
 
 const setSettings = (change: Partial<Settings>) => settingsStore.write({ ...settingsStore.read(), ...change });
 const setMusic = (change: Partial<Music>) => setSettings({ music: { ...settingsStore.read().music, ...change } });
@@ -104,14 +111,23 @@ function lookState(look: Look | null, now: number | null) {
 }
 type LookState = ReturnType<typeof lookState>;
 
+function airState(air: Air | null, now: number | null) {
+  if (!air || now === null) return null;
+  const minutes = airMonth(now).minutes;
+  if (air.stage !== "airing") return { stage: air.stage, minutes, left: 0, progress: 0 };
+  return { stage: air.stage, minutes, left: Math.max(0, air.end - now), progress: Math.min(1, (now - air.start) / (air.end - air.start)) };
+}
+type AirState = ReturnType<typeof airState>;
+
 export function PomodoroApp() {
   const settings = settingsStore.use();
   const timer = timerStore.use();
   // null until the page runs in the browser, so server and first render match.
   const [now, setNow] = useState<number | null>(null);
-  const [elapsed, setElapsed] = useState<Elapsed>({ eyes: 0, drink: 0 });
+  const [elapsed, setElapsed] = useState<Elapsed>({ eyes: 0, drink: 0, air: 0 });
   const [look, setLook] = useState<Look | null>(null);
   const [drinkUntil, setDrinkUntil] = useState<number | null>(null);
+  const [air, setAir] = useState<Air | null>(null);
   const [musicOn, setMusicOn] = useState(false);
   const [duckUntil, setDuckUntil] = useState(0);
 
@@ -123,9 +139,9 @@ export function PomodoroApp() {
   const miniSize = useMemo(() => MINI_SIZE[miniShape], [miniShape]);
   const popout = usePopout(miniSize);
 
-  const latest = useRef({ elapsed, look, drinkUntil, popoutOpen: false, lastTick: 0 });
+  const latest = useRef({ elapsed, look, drinkUntil, air, popoutOpen: false, lastTick: 0 });
   useEffect(() => {
-    latest.current = { ...latest.current, elapsed, look, drinkUntil, popoutOpen: Boolean(popout.win) };
+    latest.current = { ...latest.current, elapsed, look, drinkUntil, air, popoutOpen: Boolean(popout.win) };
   });
 
   // One clock for everything: the end of a phase, the reminders and the
@@ -191,7 +207,28 @@ export function PomodoroApp() {
           tell("Trinken", "Zeit für einen Schluck Wasser.");
         }
       }
-      if (next.eyes !== state.elapsed.eyes || next.drink !== state.elapsed.drink) {
+      // Airing: counts like the others, but not while it is asked for or the window is open.
+      const airBusy = state.air !== null && state.air.stage !== "done";
+      if (!settings.air.on) {
+        next.air = 0;
+        if (state.air?.stage === "due") {
+          state.air = null;
+          setAir(null);
+        }
+      } else if (counting && !airBusy) {
+        next.air += dt;
+        const due = settings.air.every * 60_000;
+        if (next.air >= due && (eyesFired || state.look !== null)) next.air = due;
+        else if (next.air >= due) {
+          next.air = 0;
+          playAir(settings.air.volume);
+          duck();
+          state.air = { stage: "due" };
+          setAir(state.air);
+          tell("Lüften", `Zeit, das Fenster ganz zu öffnen: etwa ${airMonth(t).minutes} Minuten (${airWhy(t)}).`);
+        }
+      }
+      if (next.eyes !== state.elapsed.eyes || next.drink !== state.elapsed.drink || next.air !== state.elapsed.air) {
         state.elapsed = next;
         setElapsed(next);
       }
@@ -219,6 +256,17 @@ export function PomodoroApp() {
         state.drinkUntil = null;
         setDrinkUntil(null);
       }
+      // The window was open long enough: a sound, whether or not the timer runs.
+      if (state.air?.stage === "airing" && t >= state.air.end) {
+        state.air = { stage: "done", until: t + AIR_DONE_MS };
+        setAir(state.air);
+        playAirDone(settings.air.volume);
+        duck();
+        tell("Fenster zu", "Genug gelüftet, du kannst das Fenster wieder schließen.");
+      } else if (state.air?.stage === "done" && t >= state.air.until) {
+        state.air = null;
+        setAir(null);
+      }
     });
   }, []);
 
@@ -226,6 +274,7 @@ export function PomodoroApp() {
   const total = totalMs(timer, settings);
   const progress = Math.min(1, Math.max(0, 1 - left / total));
   const lookNow = lookState(look, now);
+  const airNow = airState(air, now);
 
   const toggle = useCallback(() => {
     unlockSound();
@@ -260,6 +309,26 @@ export function PomodoroApp() {
     latest.current.drinkUntil = null;
     setDrinkUntil(null);
   }, []);
+
+  // Airing: Start opens the countdown (also by hand, before it is asked for),
+  // Später asks again in a few minutes, Fertig or × ends it and the hour starts anew.
+  const changeAir = useCallback((next: Air | null, airElapsed: number) => {
+    const state = latest.current;
+    state.air = next;
+    state.elapsed = { ...state.elapsed, air: airElapsed };
+    setAir(next);
+    setElapsed(state.elapsed);
+  }, []);
+  const startAir = useCallback(() => {
+    unlockSound();
+    const t = Date.now();
+    changeAir({ stage: "airing", start: t, end: t + airMonth(t).minutes * 60_000 }, 0);
+  }, [changeAir]);
+  const laterAir = useCallback(() => {
+    const every = settingsStore.read().air.every;
+    changeAir(null, Math.max(0, (every - AIR_LATER_MIN) * 60_000));
+  }, [changeAir]);
+  const endAir = useCallback(() => changeAir(null, 0), [changeAir]);
 
   // Space starts and pauses, ← / → take away or add a minute; in the page and the mini window.
   useEffect(() => {
@@ -307,6 +376,7 @@ export function PomodoroApp() {
       look !== null ||
       (endsAt !== null && endsAt - now <= DUCK_BEFORE_MS) ||
       soon(settings.drink, elapsed.drink) ||
+      (air === null && soon(settings.air, elapsed.air)) ||
       (look === null && soon(settings.eyes, elapsed.eyes)));
   const musicVolume = ducked ? Math.round(music.volume * DUCK_LEVEL) : music.volume;
 
@@ -342,6 +412,7 @@ export function PomodoroApp() {
       </div>
 
       {lookNow && <LookBanner look={lookNow} onClose={endLook} />}
+      {airNow && <AirBanner air={airNow} now={now ?? 0} onStart={startAir} onLater={laterAir} onClose={endAir} />}
       {drinkUntil !== null && (
         <Banner icon={<DropletIcon />} onClose={endDrink}>
           Zeit für einen Schluck Wasser.
@@ -362,7 +433,7 @@ export function PomodoroApp() {
             inMini={miniVideo !== null}
             onToggle={() => setMusicOn((on) => !on)}
           />
-          <RemindersCard settings={settings} timer={timer} elapsed={elapsed} looking={look !== null} />
+          <RemindersCard settings={settings} timer={timer} elapsed={elapsed} looking={look !== null} airing={air !== null && air.stage !== "done"} now={now} onStartAir={startAir} />
           <TimesCard settings={settings} />
         </div>
       </div>
@@ -373,12 +444,15 @@ export function PomodoroApp() {
             {...timerProps}
             look={lookNow}
             drinking={drinkUntil !== null}
+            air={airNow}
             music={musicPlaying ? stationName(music.station) : null}
             video={miniVideo}
             videoVolume={musicVolume}
             layout={music.miniLayout}
             onEndLook={endLook}
             onEndDrink={endDrink}
+            onStartAir={startAir}
+            onEndAir={endAir}
           />,
           popout.win.document.body,
         )}
@@ -546,6 +620,7 @@ function IconButton({ label, onClick, children, className }: { label: string; on
 type MiniProps = TimerProps & {
   look: LookState;
   drinking: boolean;
+  air: AirState;
   music: string | null;
   // The video to show, or null for the plain timer.
   video: string | null;
@@ -553,6 +628,8 @@ type MiniProps = TimerProps & {
   layout: MiniLayout;
   onEndLook: () => void;
   onEndDrink: () => void;
+  onStartAir: () => void;
+  onEndAir: () => void;
 };
 
 const miniFont = { fontFamily: "var(--font-instrument-sans), system-ui, sans-serif" };
@@ -600,9 +677,9 @@ function MiniTimer(props: MiniProps) {
       ) : (
         <VideoCorner {...props} />
       )}
-      {!look && props.drinking && (
+      {!look && (props.air || props.drinking) && (
         <div className="absolute inset-x-0 top-3 flex justify-center">
-          <DrinkButton onClick={props.onEndDrink} />
+          {props.air ? <AirPill air={props.air} onStart={props.onStartAir} onEnd={props.onEndAir} /> : <DrinkButton onClick={props.onEndDrink} />}
         </div>
       )}
     </div>
@@ -740,7 +817,30 @@ function DrinkButton({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       className="flex h-7 cursor-pointer items-center gap-1.5 justify-self-center rounded-full bg-[#1f3a4a] px-3 text-xs font-medium text-[#cfe6f5]"
     >
-      <DropletIcon className="size-3.5" /> Schluck Wasser trinken · ok
+      <DropletIcon className="size-3.5" /> Schluck Wasser trinken
+    </button>
+  );
+}
+
+// Airing in the mini window: one pill in the bottom row (or on top of the video).
+function AirPill({ air, onStart, onEnd }: { air: NonNullable<AirState>; onStart: () => void; onEnd: () => void }) {
+  const pill = "flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[#1f3a34] px-3 text-xs font-medium text-[#cdeee2] tabular-nums";
+  if (air.stage === "due") {
+    return (
+      <div className="flex items-center gap-1 justify-self-center">
+        <button type="button" onClick={onStart} className={pill}>
+          <WindIcon className="size-3.5" /> Lüften, {air.minutes} Min · Start
+        </button>
+        <button type="button" onClick={onEnd} aria-label="Lüften auslassen" title="Auslassen" className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-[#1f3a34] text-[#cdeee2]">
+          <XIcon className="size-3.5" />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <button type="button" onClick={onEnd} className={cn(pill, "justify-self-center")}>
+      <WindIcon className="size-3.5" />
+      {air.stage === "airing" ? `Fenster offen · ${clock(air.left)} · fertig` : "Fenster zu"}
     </button>
   );
 }
@@ -758,10 +858,13 @@ function MiniPanel({
   onAdjust,
   look,
   drinking,
+  air,
   music,
   video,
   onEndLook,
   onEndDrink,
+  onStartAir,
+  onEndAir,
   compact,
   className,
 }: MiniProps & { compact?: boolean; className?: string }) {
@@ -794,7 +897,9 @@ function MiniPanel({
             </IconButton>
             <AdjustButton minutes={1} onAdjust={onAdjust} small />
           </div>
-          {drinking ? (
+          {air ? (
+            <AirPill air={air} onStart={onStartAir} onEnd={onEndAir} />
+          ) : drinking ? (
             <DrinkButton onClick={onEndDrink} />
           ) : (
             <div className="flex items-center justify-center truncate text-xs text-[#9aa39e]">
@@ -866,11 +971,82 @@ function LookBanner({ look, onClose }: { look: NonNullable<LookState>; onClose: 
   );
 }
 
-function Banner({ icon, children, onClose }: { icon: ReactNode; children: ReactNode; onClose: () => void }) {
+function AirBanner({
+  air,
+  now,
+  onStart,
+  onLater,
+  onClose,
+}: {
+  air: NonNullable<AirState>;
+  now: number;
+  onStart: () => void;
+  onLater: () => void;
+  onClose: () => void;
+}) {
+  const every = settingsStore.read().air.every;
+  const actions =
+    air.stage === "due" ? (
+      <>
+        <Button size="sm" onClick={onStart}>
+          <PlayIcon className="fill-current" /> Start
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onLater}>
+          In {AIR_LATER_MIN} Min
+        </Button>
+      </>
+    ) : air.stage === "airing" ? (
+      <Button size="sm" variant="outline" className="bg-card" onClick={onClose}>
+        Fertig
+      </Button>
+    ) : null;
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-sm text-sky-900 dark:text-sky-100 [&>svg]:size-5 [&>svg]:shrink-0">
+    <Banner icon={<WindIcon />} onClose={onClose} actions={actions} tone="green">
+      {air.stage === "due" ? (
+        <>
+          <strong>Lüften:</strong> Fenster ganz auf, etwa {air.minutes} Minuten <span className="opacity-75">({airWhy(now)})</span>. Start, sobald es offen ist.
+        </>
+      ) : air.stage === "airing" ? (
+        <div className="space-y-1.5">
+          <p>
+            <strong>Lüften:</strong> Fenster offen lassen. <span className="font-semibold tabular-nums">Noch {clock(air.left)}</span>
+          </p>
+          <div className="h-1 rounded-full bg-emerald-500/20">
+            <div className="h-1 rounded-full bg-emerald-600 transition-[width] duration-300 dark:bg-emerald-400" style={{ width: `${air.progress * 100}%` }} />
+          </div>
+        </div>
+      ) : (
+        <>
+          <strong>Fenster zu:</strong> Genug gelüftet, die nächste Erinnerung kommt in {every} {every === 1 ? "Minute" : "Minuten"}.
+        </>
+      )}
+    </Banner>
+  );
+}
+
+function Banner({
+  icon,
+  children,
+  onClose,
+  actions,
+  tone = "sky",
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  onClose: () => void;
+  actions?: ReactNode;
+  tone?: "sky" | "green";
+}) {
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3 text-sm [&>svg]:size-5 [&>svg]:shrink-0",
+        tone === "sky" ? "border-sky-500/30 bg-sky-500/10 text-sky-900 dark:text-sky-100" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-950 dark:text-emerald-100",
+      )}
+    >
       {icon}
-      <div className="flex-1">{children}</div>
+      <div className="min-w-48 flex-1">{children}</div>
+      {actions && <div className="flex items-center gap-1.5">{actions}</div>}
       <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Schließen">
         <XIcon />
       </Button>
@@ -997,8 +1173,25 @@ function MusicCard({
   );
 }
 
-function RemindersCard({ settings, timer, elapsed, looking }: { settings: Settings; timer: Timer; elapsed: Elapsed; looking: boolean }) {
+function RemindersCard({
+  settings,
+  timer,
+  elapsed,
+  looking,
+  airing,
+  now,
+  onStartAir,
+}: {
+  settings: Settings;
+  timer: Timer;
+  elapsed: Elapsed;
+  looking: boolean;
+  airing: boolean;
+  now: number | null;
+  onStartAir: () => void;
+}) {
   const quiet = settings.remindersWithTimer && !timer.running;
+  const month = airMonth(now ?? 0);
   return (
     <Panel title="Erinnerungen" className="gap-1">
       <ReminderRow
@@ -1023,6 +1216,22 @@ function RemindersCard({ settings, timer, elapsed, looking }: { settings: Settin
         onChange={(drink) => setSettings({ drink })}
         onTest={() => playDrink(settings.drink.volume)}
       />
+      <ReminderRow
+        icon={<WindIcon />}
+        tile="bg-teal-100 text-teal-900 dark:bg-teal-500/15 dark:text-teal-200"
+        label="Lüften"
+        hint={`Fenster ganz auf (Stoßlüften), du startest die Zeit selbst. Im ${month.name} etwa ${month.minutes} Minuten, bei rund ${month.celsius} °C draußen (Raum Stuttgart/Ulm); im Sommer bis 25 Minuten.`}
+        reminder={settings.air}
+        leftMs={settings.air.every * 60_000 - elapsed.air}
+        paused={airing || quiet}
+        onChange={(air) => setSettings({ air })}
+        onTest={() => playAir(settings.air.volume)}
+        extra={
+          <Button variant="outline" size="sm" className="h-8" onClick={onStartAir} disabled={airing}>
+            <WindIcon /> Jetzt lüften
+          </Button>
+        }
+      />
       <div className="mt-2 border-t pt-3">
         <SwitchRow
           label="Nur während der Timer läuft"
@@ -1045,6 +1254,7 @@ function ReminderRow({
   paused,
   onChange,
   onTest,
+  extra,
 }: {
   icon: ReactNode;
   tile: string;
@@ -1055,6 +1265,7 @@ function ReminderRow({
   paused: boolean;
   onChange: (reminder: Reminder) => void;
   onTest: () => void;
+  extra?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const id = label.replace(/\W+/g, "-").toLowerCase();
@@ -1098,6 +1309,7 @@ function ReminderRow({
             <span className="text-sm text-muted-foreground">Min.</span>
           </div>
           <VolumeSlider label={`Lautstärke ${label}`} value={reminder.volume} onChange={(volume) => onChange({ ...reminder, volume })} onTest={onTest} />
+          {extra}
         </div>
       )}
     </div>

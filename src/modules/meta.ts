@@ -123,7 +123,7 @@ export const moduleMeta: ModuleMeta[] = [
   {
     id: "pomodoro",
     name: "Pomodoro",
-    description: "Schlichter Pomodoro-Timer mit eigenen Zeiten, 20-20-20- und Trink-Erinnerung und Mini-Fenster.",
+    description: "Schlichter Pomodoro-Timer mit eigenen Zeiten, 20-20-20-, Trink- und Lüft-Erinnerung und Mini-Fenster.",
     icon: "🍅",
     category: "alltag",
     status: "live",
