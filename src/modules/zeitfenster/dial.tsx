@@ -20,7 +20,14 @@ const ticks = Array.from({ length: 60 }, (_, i) => {
   const inner = big ? 132 : 138;
   const x = Math.sin(angle);
   const y = -Math.cos(angle);
-  return { i, big, x1: C + x * outer, y1: C + y * outer, x2: C + x * inner, y2: C + y * inner };
+  return {
+    i,
+    big,
+    x1: C + x * outer,
+    y1: C + y * outer,
+    x2: C + x * inner,
+    y2: C + y * inner,
+  };
 });
 
 export function Dial({ minutes, onChange }: { minutes: number; onChange: (minutes: number) => void }) {
@@ -105,7 +112,13 @@ export function Dial({ minutes, onChange }: { minutes: number; onChange: (minute
             transform={`rotate(-90 ${C} ${C})`}
             style={{ transition }}
           />
-          <g style={{ transform: `rotate(${(minutes / 60) * 360}deg)`, transformOrigin: `${C}px ${C}px`, transition }}>
+          <g
+            style={{
+              transform: `rotate(${(minutes / 60) * 360}deg)`,
+              transformOrigin: `${C}px ${C}px`,
+              transition,
+            }}
+          >
             <circle cx={C} cy={C - R} r={17} fill="#FFFFFF" />
             <circle cx={C} cy={C - R} r={6} fill="#FF8A5B" />
           </g>
