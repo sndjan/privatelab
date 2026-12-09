@@ -113,6 +113,14 @@ export const moduleMeta: ModuleMeta[] = [
     status: "live",
   },
   {
+    id: "zeitfenster",
+    name: "Zeitfenster",
+    description: "Zeit für YouTube wählen, und du siehst nur Videos aus deiner Liste, die noch hineinpassen.",
+    icon: "⏳",
+    category: "alltag",
+    status: "live",
+  },
+  {
     id: "pomodoro",
     name: "Pomodoro",
     description: "Schlichter Pomodoro-Timer mit eigenen Zeiten, 20-20-20- und Trink-Erinnerung und Mini-Fenster.",

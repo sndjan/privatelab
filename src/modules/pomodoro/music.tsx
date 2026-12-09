@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { youtubeId } from "@/lib/youtube-id";
+
+export { youtubeId };
 
 // Lo-fi music from YouTube (a long mix or a 24/7 live stream), played in an
 // embedded player that loops a video when it ends.
@@ -17,13 +20,6 @@ export const stations = [
   { id: "sims", name: "Lofi Sims", video: "n2w3VdXRJjw" },
 ] as const;
 
-// The video id from a YouTube link (watch, youtu.be, live, embed, shorts) or an id.
-export function youtubeId(input: string) {
-  const text = input.trim();
-  if (/^[\w-]{11}$/.test(text)) return text;
-  const match = text.match(/(?:v=|youtu\.be\/|\/live\/|\/embed\/|\/shorts\/)([\w-]{11})/);
-  return match?.[1] ?? null;
-}
 
 export function stationVideo(station: string, custom: string) {
   if (station === "custom") return youtubeId(custom);

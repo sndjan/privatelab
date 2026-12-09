@@ -14,6 +14,7 @@ import { wasteLoaders } from "@/modules/waste/loaders";
 import { weightLoaders } from "@/modules/weight/loaders";
 import { wishlistLoaders } from "@/modules/wishlist/loaders";
 import { worktimeLoaders } from "@/modules/worktime/loaders";
+import { zeitfensterLoaders } from "@/modules/zeitfenster/loaders";
 
 // Server only. Every server loader the browser cache can ask for, by module and name.
 // A loader reads with the user's own Supabase client, so RLS decides what
@@ -36,6 +37,7 @@ export const loaders = {
   weight: weightLoaders,
   wishlist: wishlistLoaders,
   worktime: worktimeLoaders,
+  zeitfenster: zeitfensterLoaders,
 } satisfies Record<string, Record<string, Loader>>;
 
 export type Loaders = typeof loaders;
