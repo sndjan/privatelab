@@ -293,10 +293,14 @@ function ZeitfensterView({ data }: { data: ZeitfensterState }) {
   );
 }
 
+// The logo: a red play button with an hourglass in it.
 function Logo() {
   return (
     <div className="flex items-center gap-2.5 lg:gap-3">
-      <ClockIcon className="size-6 text-[#FF8A5B] lg:size-[26px]" strokeWidth={2.4} aria-hidden="true" />
+      <svg viewBox="0 0 100 70" className="h-6 w-auto flex-none lg:h-7" aria-hidden="true">
+        <rect width="100" height="70" rx="20" fill="#FF0000" />
+        <path d="M38 17h24L50 35l12 18H38l12-18z" fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="4" strokeLinejoin="round" />
+      </svg>
       <span className={cn(display, "text-lg font-bold lg:text-xl")}>TimeYourTube</span>
     </div>
   );
