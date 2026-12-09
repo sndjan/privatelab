@@ -1,0 +1,57 @@
+// Server only. What the browser cache loads for the Zeitfenster (see
+// src/lib/query/data.ts).
+import type { Loader } from "@/lib/query/loaders";
+import { createClient } from "@/lib/supabase/server";
+
+export type Channel = {
+  id: string;
+  title: string;
+  handle: string | null;
+  enabled: boolean;
+  syncedAt: string | null;
+  videoCount: number;
+};
+
+export type Video = {
+  id: string;
+  youtubeId: string;
+  title: string;
+  channelTitle: string;
+  channelId: string | null;
+  durationS: number;
+  seen: boolean;
+};
+
+export type ZeitfensterState = { channels: Channel[]; videos: Video[]; hasKey: boolean };
+
+export const zeitfensterLoaders = {
+  state: async (): Promise<ZeitfensterState> => {
+    const supabase = await createClient();
+    const [{ data: channelRows }, { data: videoRows }] = await Promise.all([
+      supabase.from("zeitfenster_channels").select("id, title, handle, enabled, synced_at").order("created_at"),
+      supabase
+        .from("zeitfenster_videos")
+        .select("id, youtube_id, title, channel_title, channel_id, duration_s, seen_at")
+        .order("published_at", { ascending: false, nullsFirst: true })
+        .limit(5000),
+    ]);
+    const videos: Video[] = (videoRows ?? []).map((row) => ({
+      id: row.id,
+      youtubeId: row.youtube_id,
+      title: row.title,
+      channelTitle: row.channel_title,
+      channelId: row.channel_id,
+      durationS: row.duration_s,
+      seen: row.seen_at !== null,
+    }));
+    const channels: Channel[] = (channelRows ?? []).map((row) => ({
+      id: row.id,
+      title: row.title,
+      handle: row.handle,
+      enabled: row.enabled,
+      syncedAt: row.synced_at,
+      videoCount: videos.filter((video) => video.channelId === row.id).length,
+    }));
+    return { channels, videos, hasKey: Boolean(process.env.YOUTUBE_API_KEY) };
+  },
+} satisfies Record<string, Loader>;

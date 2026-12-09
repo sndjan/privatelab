@@ -23,6 +23,7 @@ import WasteModule from "./waste";
 import WeightModule from "./weight";
 import WishlistModule from "./wishlist";
 import WorktimeModule from "./worktime";
+import ZeitfensterModule from "./zeitfenster";
 
 export type ModulePageProps = {
   user: CurrentUser | null;
@@ -56,6 +57,7 @@ const pages: Record<string, ComponentType<ModulePageProps>> = {
   weight: WeightModule,
   wishlist: WishlistModule,
   worktime: WorktimeModule,
+  zeitfenster: ZeitfensterModule,
 };
 
 export const modules: ModuleDefinition[] = moduleMeta

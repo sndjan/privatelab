@@ -1,0 +1,137 @@
+"use server";
+
+import { getCurrentUser } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import { channelQuery, channelVideoIds, findChannel, videoDetails, YoutubeError, type VideoInfo } from "./youtube";
+import { youtubeId } from "@/lib/youtube-id";
+
+// All writes go through the user's own Supabase client, so RLS enforces
+// ownership and access to the 'zeitfenster' module. Nothing revalidates the
+// page: the browser refreshes its cache after each action.
+
+// Channels are looked up again at most this often when the page opens.
+const SYNC_EVERY_MS = 6 * 60 * 60 * 1000;
+// Shorts are left out of channels: anything this short or shorter.
+const SHORT_S = 60;
+
+type Result = { ok: true; message: string } | { ok: false; message: string };
+
+async function db() {
+  const user = await getCurrentUser();
+  if (!user) throw new Error("Not signed in");
+  return createClient();
+}
+
+function check<T>({ data, error }: { data: T; error: { message: string } | null }): NonNullable<T> {
+  if (error) throw new Error(error.message);
+  return data as NonNullable<T>;
+}
+
+function failure(error: unknown): Result {
+  if (error instanceof YoutubeError) return { ok: false, message: error.message };
+  console.error(error);
+  return { ok: false, message: "Das hat nicht geklappt." };
+}
+
+const row = (video: VideoInfo, channelId: string | null) => ({
+  youtube_id: video.youtubeId,
+  title: video.title.slice(0, 300) || "Ohne Titel",
+  channel_title: video.channelTitle.slice(0, 200),
+  duration_s: video.durationS,
+  published_at: video.publishedAt || null,
+  channel_id: channelId,
+});
+
+// A video link or a channel (@handle, channel link). Channels load all their
+// long videos right away.
+export async function addSource(input: string): Promise<Result> {
+  try {
+    const supabase = await db();
+    const text = input.trim().slice(0, 300);
+
+    const videoId = youtubeId(text);
+    if (videoId) {
+      const [video] = await videoDetails([videoId]);
+      if (!video) return { ok: false, message: "Dieses Video gibt es nicht (mehr)." };
+      if (!video.playable) return { ok: false, message: "Dieses Video lässt sich nicht einbetten oder ist ein Livestream." };
+      check(await supabase.from("zeitfenster_videos").upsert(row(video, null), { onConflict: "user_id,youtube_id", ignoreDuplicates: true }));
+      return { ok: true, message: `„${video.title}“ ist in deiner Liste.` };
+    }
+
+    const query = channelQuery(text);
+    if (!query) return { ok: false, message: "Das ist weder ein Video-Link noch ein Kanal (@name)." };
+    const channel = await findChannel(query);
+    if (!channel) return { ok: false, message: "Diesen Kanal gibt es nicht." };
+    const saved = check(
+      await supabase
+        .from("zeitfenster_channels")
+        .upsert(
+          { youtube_id: channel.youtubeId, title: channel.title.slice(0, 200), handle: channel.handle, uploads_playlist: channel.uploads, enabled: true },
+          { onConflict: "user_id,youtube_id" },
+        )
+        .select("id")
+        .single(),
+    );
+    const added = await syncOne(saved.id);
+    return { ok: true, message: `${channel.title}: ${added} ${added === 1 ? "Video" : "Videos"} geladen.` };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+// Looks for new videos of one channel and saves them. Returns how many.
+async function syncOne(channelId: string) {
+  const supabase = await db();
+  const channel = check(
+    await supabase.from("zeitfenster_channels").select("id, uploads_playlist").eq("id", channelId).single(),
+  );
+  const knownRows = check(await supabase.from("zeitfenster_videos").select("youtube_id").eq("channel_id", channelId));
+  const known = new Set(knownRows.map((video) => video.youtube_id));
+  const ids = await channelVideoIds(channel.uploads_playlist, known);
+  const videos = (await videoDetails(ids)).filter((video) => video.playable && video.durationS > SHORT_S);
+  for (let i = 0; i < videos.length; i += 500) {
+    check(
+      await supabase
+        .from("zeitfenster_videos")
+        .upsert(videos.slice(i, i + 500).map((video) => row(video, channelId)), { onConflict: "user_id,youtube_id", ignoreDuplicates: true }),
+    );
+  }
+  check(await supabase.from("zeitfenster_channels").update({ synced_at: new Date().toISOString() }).eq("id", channelId));
+  return videos.length;
+}
+
+// Called when the page opens: channels not looked up for a while (all of
+// them with force) get their new videos.
+export async function syncChannels(force = false): Promise<Result & { added: number }> {
+  try {
+    const supabase = await db();
+    const channels = check(await supabase.from("zeitfenster_channels").select("id, synced_at").eq("enabled", true));
+    const due = channels.filter((channel) => force || !channel.synced_at || Date.now() - Date.parse(channel.synced_at) > SYNC_EVERY_MS);
+    let added = 0;
+    for (const channel of due) added += await syncOne(channel.id);
+    return { ok: true, added, message: added ? `${added} neue ${added === 1 ? "Video" : "Videos"}.` : "Nichts Neues." };
+  } catch (error) {
+    return { ...failure(error), added: 0 };
+  }
+}
+
+export async function setChannelEnabled(id: string, enabled: boolean) {
+  const supabase = await db();
+  check(await supabase.from("zeitfenster_channels").update({ enabled }).eq("id", id));
+}
+
+// Deletes the channel and its videos.
+export async function deleteChannel(id: string) {
+  const supabase = await db();
+  check(await supabase.from("zeitfenster_channels").delete().eq("id", id));
+}
+
+export async function setSeen(id: string, seen: boolean) {
+  const supabase = await db();
+  check(await supabase.from("zeitfenster_videos").update({ seen_at: seen ? new Date().toISOString() : null }).eq("id", id));
+}
+
+export async function deleteVideo(id: string) {
+  const supabase = await db();
+  check(await supabase.from("zeitfenster_videos").delete().eq("id", id));
+}
