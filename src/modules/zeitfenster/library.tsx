@@ -17,12 +17,14 @@ const label = "text-[13px] font-semibold tracking-[0.4px] text-zinc-400 uppercas
 export function Library({
   data,
   onBack,
+  onGroups,
   onChanged,
   onAddChannels,
   busy: loadingChannels,
 }: {
   data: ZeitfensterState;
   onBack: () => void;
+  onGroups: () => void;
   onChanged: () => Promise<unknown>;
   onAddChannels: (handles: string[]) => Promise<void>;
   busy: boolean;
@@ -71,7 +73,7 @@ export function Library({
   const channelName = new Map(data.channels.map((c) => [c.id, c.title]));
 
   return (
-    <div className="zf-screen flex flex-1 flex-col gap-3.5 p-6 lg:p-10">
+    <div className="zf-screen mx-auto flex w-full max-w-6xl flex-1 flex-col gap-3.5 px-5 pt-3.5 pb-10 lg:px-12 lg:pt-6">
       <div className="flex h-11 items-center gap-3">
         <button
           type="button"
@@ -125,6 +127,13 @@ export function Library({
             <>
               <div className="mt-2 flex items-center justify-between">
                 <span className={label}>Kanäle · automatisch</span>
+                <button
+                  type="button"
+                  onClick={onGroups}
+                  className="ml-auto flex h-9 items-center rounded-full px-2 text-xs font-medium text-zinc-300"
+                >
+                  Gruppen
+                </button>
                 <button
                   type="button"
                   onClick={sync}
