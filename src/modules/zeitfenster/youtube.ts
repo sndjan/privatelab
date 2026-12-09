@@ -1,6 +1,6 @@
 // Server only. The YouTube Data API v3 calls of the Zeitfenster, with the
 // key YOUTUBE_API_KEY. One call costs 1 unit of the free 10,000 a day; a
-// channel with 500 videos takes about 20 to load the first time.
+// channel sync takes 2 (its newest videos and their details).
 
 const API = "https://www.googleapis.com/youtube/v3";
 
@@ -56,28 +56,12 @@ export async function findChannel(query: { forHandle: string } | { id: string })
   };
 }
 
-type PlaylistResponse = { nextPageToken?: string; items?: { contentDetails: { videoId: string } }[] };
+type PlaylistResponse = { items?: { contentDetails: { videoId: string } }[] };
 
-// Video ids of a playlist, newest first. Stops at the first page whose
-// videos are all known already (a later sync only looks for new ones), or
-// after maxPages pages of 50.
-export async function playlistVideoIds(playlist: string, known: Set<string>, maxPages = 40) {
-  const ids: string[] = [];
-  let pageToken: string | undefined;
-  for (let page = 0; page < maxPages; page++) {
-    const data = await get<PlaylistResponse>("playlistItems", {
-      part: "contentDetails",
-      playlistId: playlist,
-      maxResults: "50",
-      ...(pageToken ? { pageToken } : {}),
-    });
-    const pageIds = (data.items ?? []).map((item) => item.contentDetails.videoId);
-    const fresh = pageIds.filter((id) => !known.has(id));
-    ids.push(...fresh);
-    if (fresh.length === 0 || !data.nextPageToken) break;
-    pageToken = data.nextPageToken;
-  }
-  return ids;
+// The ids of a playlist's newest videos (one call), newest first.
+export async function playlistVideoIds(playlist: string, count: number) {
+  const data = await get<PlaylistResponse>("playlistItems", { part: "contentDetails", playlistId: playlist, maxResults: String(count) });
+  return (data.items ?? []).map((item) => item.contentDetails.videoId);
 }
 
 // The channel's playlist of long videos (without Shorts and live streams):
@@ -87,12 +71,12 @@ export function longVideosPlaylist(uploads: string) {
   return uploads.startsWith("UU") ? `UULF${uploads.slice(2)}` : uploads;
 }
 
-export async function channelVideoIds(uploads: string, known: Set<string>) {
+export async function channelVideoIds(uploads: string, count: number) {
   try {
-    return await playlistVideoIds(longVideosPlaylist(uploads), known);
+    return await playlistVideoIds(longVideosPlaylist(uploads), count);
   } catch (error) {
     if (!(error instanceof YoutubeError) || error.message.includes("YOUTUBE_API_KEY")) throw error;
-    return playlistVideoIds(uploads, known);
+    return playlistVideoIds(uploads, count);
   }
 }
 

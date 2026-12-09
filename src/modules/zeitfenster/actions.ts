@@ -13,6 +13,8 @@ import { youtubeId } from "@/lib/youtube-id";
 const SYNC_EVERY_MS = 6 * 60 * 60 * 1000;
 // Shorts are left out of channels: anything this short or shorter.
 const SHORT_S = 60;
+// Of each channel only its newest videos are kept.
+const PER_CHANNEL = 25;
 
 type Result = { ok: true; message: string } | { ok: false; message: string };
 
@@ -42,8 +44,8 @@ const row = (video: VideoInfo, channelId: string | null) => ({
   channel_id: channelId,
 });
 
-// A video link or a channel (@handle, channel link). Channels load all their
-// long videos right away.
+// A video link or a channel (@handle, channel link). Channels load their
+// newest long videos right away.
 export async function addSource(input: string): Promise<Result> {
   try {
     const supabase = await db();
@@ -54,7 +56,9 @@ export async function addSource(input: string): Promise<Result> {
       const [video] = await videoDetails([videoId]);
       if (!video) return { ok: false, message: "Dieses Video gibt es nicht (mehr)." };
       if (!video.playable) return { ok: false, message: "Dieses Video lässt sich nicht einbetten oder ist ein Livestream." };
-      check(await supabase.from("zeitfenster_videos").upsert(row(video, null), { onConflict: "user_id,youtube_id", ignoreDuplicates: true }));
+      check(
+        await supabase.from("zeitfenster_videos").upsert(row(video, null), { onConflict: "user_id,youtube_id", ignoreDuplicates: true }),
+      );
       return { ok: true, message: `„${video.title}“ ist in deiner Liste.` };
     }
 
@@ -66,7 +70,13 @@ export async function addSource(input: string): Promise<Result> {
       await supabase
         .from("zeitfenster_channels")
         .upsert(
-          { youtube_id: channel.youtubeId, title: channel.title.slice(0, 200), handle: channel.handle, uploads_playlist: channel.uploads, enabled: true },
+          {
+            youtube_id: channel.youtubeId,
+            title: channel.title.slice(0, 200),
+            handle: channel.handle,
+            uploads_playlist: channel.uploads,
+            enabled: true,
+          },
           { onConflict: "user_id,youtube_id" },
         )
         .select("id")
@@ -79,23 +89,27 @@ export async function addSource(input: string): Promise<Result> {
   }
 }
 
-// Looks for new videos of one channel and saves them. Returns how many.
+// Keeps the channel's newest videos: saves the new ones and removes those
+// that are no longer among them. Returns how many are new.
 async function syncOne(channelId: string) {
   const supabase = await db();
-  const channel = check(
-    await supabase.from("zeitfenster_channels").select("id, uploads_playlist").eq("id", channelId).single(),
-  );
-  const knownRows = check(await supabase.from("zeitfenster_videos").select("youtube_id").eq("channel_id", channelId));
+  const channel = check(await supabase.from("zeitfenster_channels").select("id, uploads_playlist").eq("id", channelId).single());
+  const knownRows = check(await supabase.from("zeitfenster_videos").select("id, youtube_id").eq("channel_id", channelId));
   const known = new Set(knownRows.map((video) => video.youtube_id));
-  const ids = await channelVideoIds(channel.uploads_playlist, known);
-  const videos = (await videoDetails(ids)).filter((video) => video.playable && video.durationS > SHORT_S);
-  for (let i = 0; i < videos.length; i += 500) {
+  const latest = new Set(await channelVideoIds(channel.uploads_playlist, PER_CHANNEL));
+  const videos = (await videoDetails([...latest].filter((id) => !known.has(id)))).filter(
+    (video) => video.playable && video.durationS > SHORT_S,
+  );
+  if (videos.length > 0) {
     check(
-      await supabase
-        .from("zeitfenster_videos")
-        .upsert(videos.slice(i, i + 500).map((video) => row(video, channelId)), { onConflict: "user_id,youtube_id", ignoreDuplicates: true }),
+      await supabase.from("zeitfenster_videos").upsert(
+        videos.map((video) => row(video, channelId)),
+        { onConflict: "user_id,youtube_id", ignoreDuplicates: true },
+      ),
     );
   }
+  const old = knownRows.filter((video) => !latest.has(video.youtube_id)).map((video) => video.id);
+  if (latest.size > 0 && old.length > 0) check(await supabase.from("zeitfenster_videos").delete().in("id", old));
   check(await supabase.from("zeitfenster_channels").update({ synced_at: new Date().toISOString() }).eq("id", channelId));
   return videos.length;
 }
@@ -128,7 +142,12 @@ export async function deleteChannel(id: string) {
 
 export async function setSeen(id: string, seen: boolean) {
   const supabase = await db();
-  check(await supabase.from("zeitfenster_videos").update({ seen_at: seen ? new Date().toISOString() : null }).eq("id", id));
+  check(
+    await supabase
+      .from("zeitfenster_videos")
+      .update({ seen_at: seen ? new Date().toISOString() : null })
+      .eq("id", id),
+  );
 }
 
 export async function deleteVideo(id: string) {
