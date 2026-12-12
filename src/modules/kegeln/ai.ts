@@ -2,7 +2,7 @@
 // or PDF. It only transcribes numbers; what they cost is worked out in
 // data.ts, where it can be checked and changed.
 import Anthropic from "@anthropic-ai/sdk";
-import type { Report, ReportPlayer, SheetSet, ThrowSheet } from "./data";
+import { cleanSheet, type Report, type ReportPlayer, type ThrowSheet } from "./data";
 
 // The cheapest model: reading printed numbers off a sheet doesn't need more,
 // and the sums in data.ts catch what it misreads.
@@ -209,12 +209,30 @@ const sheetSchema = {
             items: {
               type: "object",
               properties: {
-                throws: { type: "array", items: { type: "integer" }, description: "The 30 bold results in throw order 1..30; a Fehlwurf (F) is 0" },
+                throws: {
+                  type: "array",
+                  description: "The 30 throws in order 1..30",
+                  items: {
+                    type: "object",
+                    properties: {
+                      pins: { type: "integer", description: "The bold result 0-9; a Fehlwurf is 0" },
+                      fault: { type: "boolean", description: "true if the throw is marked F (Fehlwurf)" },
+                      picture: {
+                        type: "string",
+                        description:
+                          "The pin diagram above the result: 9 characters, row by row from the top (rows of 1, 2, 3, 2, 1 circles), left to right in each row; x = filled/black circle, o = empty/white circle",
+                      },
+                    },
+                    required: ["pins", "fault", "picture"],
+                    additionalProperties: false,
+                  },
+                },
                 volle: { type: ["integer", "null"], description: "Printed 'Volle (15)' value of this Satz" },
                 abraeumer: { type: ["integer", "null"], description: "Printed 'Abräumer (15)' value" },
+                fehlwurf: { type: ["integer", "null"], description: "Printed 'Fehlwurf' value of this Satz" },
                 gesamt: { type: ["integer", "null"], description: "Printed 'Gesamt' of this Satz" },
               },
-              required: ["throws", "volle", "abraeumer", "gesamt"],
+              required: ["throws", "volle", "abraeumer", "fehlwurf", "gesamt"],
               additionalProperties: false,
             },
           },
@@ -229,24 +247,23 @@ const sheetSchema = {
 } as const;
 
 const sheetSystem = `You transcribe German nine-pin bowling throw sheets ("Wurfschein", e.g. printed by CCKv2) from a photo or PDF.
-Each sheet belongs to one player (name at the top) and has 4 Sätze. Each Satz has a header (Satz n, Bahn, Volle (15), Abräumer (15), Fehlwurf, Gesamt) and 30 throws in two rows of 15: throws 1-15 are "in die Vollen", 16-30 "Abräumen". Under each pin diagram is a small grey throw number and a bold result (0-9); a diagram marked F is a Fehlwurf with result 0.
-Return the bold results in order. Check yourself: throws 1-15 add up to Volle, throws 16-30 to Abräumer. Parts of the paper may be in shadow; read them carefully.`;
+Each sheet belongs to one player (name at the top) and has 4 Sätze. Each Satz has a header (Satz n, Bahn, Volle (15), Abräumer (15), Fehlwurf, Gesamt) and 30 throws in two rows of 15: throws 1-15 are "in die Vollen", 16-30 "Abräumen".
+Every throw is a small box: a pin diagram on top, below it a small grey throw number and a bold result (0-9). A throw marked F is a Fehlwurf with result 0.
+The pin diagram is a diamond of 9 circles in rows of 1, 2, 3, 2 and 1 from the top. A filled (black) circle is a pin that is down after this throw, an empty (white) circle a pin still standing. In the Abräumen, pins knocked down by earlier throws of the same picture are filled too. Write the diagram row by row from the top, left to right within each row: x for filled, o for empty, e.g. "xxxxoxxxx" is 8 down and the middle pin standing.
+Read every box, also the diagrams; they matter as much as the numbers. Check yourself: throws 1-15 add up to Volle, throws 16-30 to Abräumer. Parts of the paper may be in shadow; read them carefully.`;
+
+type RawThrow = { pins: number; fault: boolean; picture: string };
+type RawSet = { throws: RawThrow[]; volle: number | null; abraeumer: number | null; fehlwurf: number | null; gesamt: number | null };
 
 export async function readThrowSheets(upload: Upload): Promise<ThrowSheet[]> {
-  const raw = await ask<{ sheets: { name: string; sets: SheetSet[] }[] }>(
+  const raw = await ask<{ sheets: { name: string; sets: RawSet[] }[] }>(
     upload,
     sheetSystem,
-    "Transcribe every player sheet in this document.",
+    "Transcribe every player sheet in this document, with every pin diagram.",
     sheetSchema,
   );
-  const nullable = (value: unknown) => (value === null || value === undefined ? null : int(value));
   return (Array.isArray(raw.sheets) ? raw.sheets : []).slice(0, 12).map((sheet) => ({
     name: text(sheet.name, 80),
-    sets: (Array.isArray(sheet.sets) ? sheet.sets : []).slice(0, 4).map((set) => ({
-      throws: (Array.isArray(set.throws) ? set.throws : []).slice(0, 30).map((pins) => Math.min(9, int(pins))),
-      volle: nullable(set.volle),
-      abraeumer: nullable(set.abraeumer),
-      gesamt: nullable(set.gesamt),
-    })),
+    sets: cleanSheet(sheet.sets),
   }));
 }

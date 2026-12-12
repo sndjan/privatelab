@@ -1,8 +1,56 @@
 "use client";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatEuro } from "./data";
+import { cn } from "@/lib/utils";
+import { formatEuro, parsePicture } from "./data";
 import { useKegelnData } from "./store";
+import { PinDiagram } from "./ui";
+
+type Example = { picture: string; num: number; pins: number; fault?: boolean; verdict: string; why: string; tone: "yes" | "no" | "red" | "plain" };
+
+// The pictures that decide, as on the Wurfschein (x = down, o = standing).
+const examples: { title: string; tone: string; lead: string; conds: string[]; ex: Example[] }[] = [
+  {
+    title: "Goldener",
+    tone: "text-yellow-800 dark:text-yellow-400",
+    lead: "Nur wenn alle vier zutreffen:",
+    conds: ["29. Wurf (der vorletzte beim Abräumen)", "Ergebnis 0", "F (Fehlwurf) steht dran", "Bild: 8 schwarz, 1 weiß"],
+    ex: [
+      { picture: "xxxxoxxxx", num: 29, pins: 0, fault: true, verdict: "zählt", why: "alle vier erfüllt", tone: "yes" },
+      { picture: "xxxxxxxox", num: 29, pins: 1, verdict: "zählt nicht", why: "einer gefallen", tone: "no" },
+      { picture: "xxxxoxxxx", num: 28, pins: 0, fault: true, verdict: "zählt nicht", why: "falscher Wurf", tone: "no" },
+    ],
+  },
+  {
+    title: "Zweier",
+    tone: "text-foreground",
+    lead: "Nur das Bild entscheidet:",
+    conds: ["7 weiß, 2 schwarz", "egal, wo die zwei liegen", "egal, ob Volle oder Abräumen"],
+    ex: [
+      { picture: "xxooooooo", num: 6, pins: 2, verdict: "zählt", why: "Volle", tone: "yes" },
+      { picture: "oooxooxoo", num: 19, pins: 2, verdict: "zählt", why: "Abräumen", tone: "yes" },
+      { picture: "xxxooxxoo", num: 21, pins: 2, verdict: "zählt nicht", why: "Bild zeigt 5 schwarz", tone: "no" },
+    ],
+  },
+  {
+    title: "Auffällig",
+    tone: "text-red-700 dark:text-red-400",
+    lead: "Beim Prüfen groß und rot, kostet nichts:",
+    conds: ["kompletter 0er: alle 9 weiß", "nur 1 Kegel: 1 schwarz, 8 weiß"],
+    ex: [
+      { picture: "ooooooooo", num: 7, pins: 0, verdict: "rot markiert", why: "kompletter 0er", tone: "red" },
+      { picture: "ooooxoooo", num: 11, pins: 1, verdict: "rot markiert", why: "nur 1 Kegel", tone: "red" },
+      { picture: "oooxxoooo", num: 4, pins: 2, verdict: "kein Hinweis", why: "normaler Zweier", tone: "plain" },
+    ],
+  },
+];
+
+const exampleTone = {
+  yes: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+  no: "bg-background text-red-700 dark:text-red-400",
+  red: "border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300",
+  plain: "bg-background text-muted-foreground",
+};
 
 // How the app calculates, in the team's words, with the amounts from the
 // settings. Keep in step with feesOf and analyzeSheet in data.ts.
@@ -39,13 +87,13 @@ export function RulesView() {
       cents: rates.two,
       title: "Zweier",
       amount: `${formatEuro(rates.two)} pro Stück`,
-      text: "Jede 2 auf das volle Bild, also wenn alle neun stehen: in die Vollen bei jedem Wurf, beim Abräumen beim ersten Wurf nach dem Neuaufstellen.",
+      text: "Wenn das Kegelbild auf dem Wurfschein 7 weiße und 2 schwarze Kegel zeigt, egal wo und ob in die Vollen oder beim Abräumen.",
     },
     {
       cents: rates.golden,
       title: "Goldener",
       amount: `${formatEuro(rates.golden)} pro Stück`,
-      text: "Im 29. Wurf eines Durchgangs an einem einzelnen Kegel vorbei (eine 0, auch als Fehlwurf).",
+      text: "29. Wurf, Ergebnis 0 mit F (Fehlwurf), und das Bild zeigt 8 schwarze und 1 weißen Kegel.",
     },
     {
       cents: rates.conduct,
@@ -92,12 +140,54 @@ export function RulesView() {
 
       <Card>
         <CardHeader>
+          <CardTitle>So erkennt die App Goldene und Zweier</CardTitle>
+          <CardDescription>
+            Sie liest das Kegelbild über jedem Wurf direkt ab: ● gefallen, ○ steht noch. Ein falsch gelesener Wurf zieht so keine weiteren
+            Fehler nach sich.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          {examples.map((rule) => (
+            <section key={rule.title} className="space-y-3">
+              <div>
+                <h3 className={cn("text-base font-semibold", rule.tone)}>{rule.title}</h3>
+                <p className="text-sm text-muted-foreground">{rule.lead}</p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm">
+                  {rule.conds.map((cond) => (
+                    <li key={cond}>{cond}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {rule.ex.map((example) => (
+                  <div key={example.why} className={cn("flex flex-col items-center gap-0.5 rounded-xl border px-1 py-2.5 text-center", exampleTone[example.tone])}>
+                    <PinDiagram picture={parsePicture(example.picture)} className="w-12 rounded-lg border bg-background" />
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {example.num} <b className="text-sm text-foreground">{example.pins}</b>
+                      <b className={cn("text-foreground", !example.fault && "invisible")}>F</b>
+                    </span>
+                    <span className="text-xs font-bold">{example.verdict}</span>
+                    <span className="text-[11px] leading-tight text-muted-foreground">{example.why}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Gut zu wissen</CardTitle>
         </CardHeader>
         <CardContent>
           <ul className="list-disc space-y-2 pl-5 text-sm text-muted-foreground">
             <li>Zweier und Goldene stehen nur auf dem Wurfschein. Ohne Wurfschein, etwa auswärts, trägst du sie von Hand ein.</li>
             <li>Gezählt werden nur unsere Spieler (Name enthält „{team}“), egal ob Heim oder Gast.</li>
+            <li>
+              Aushilfen zahlen nichts: Wer nicht in der Stammspieler-Liste (Einstellungen) steht, wird beim Einlesen als Aushilfe markiert. Beim
+              Prüfen lässt sich das pro Spiel umstellen. Ohne Liste zahlen alle.
+            </li>
             <li>
               Bei einer Auswechslung zur Hälfte teilen sich beide Spieler die Kosten: jeder zahlt von allem die Hälfte. Strafen für
               unsportliches Verhalten oder Zuspätkommen zahlt jeder selbst und ganz.

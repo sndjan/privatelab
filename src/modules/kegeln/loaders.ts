@@ -3,7 +3,7 @@
 // for which season (as paidKey values).
 import type { Loader } from "@/lib/query/loaders";
 import { createClient } from "@/lib/supabase/server";
-import { cleanLine, cleanRates, defaultSettings, paidKey, type Game, type Settings } from "./data";
+import { cleanLine, cleanRates, cleanRegulars, defaultSettings, paidKey, type Game, type Settings } from "./data";
 
 type GameRow = {
   id: string;
@@ -23,7 +23,8 @@ export const kegelnLoaders = {
   all: async (_, user): Promise<{ settings: Settings; games: Game[]; paid: string[] }> => {
     const supabase = await createClient();
     const [{ data: settings }, { data: games }, { data: paid }] = await Promise.all([
-      supabase.from("kegel_settings").select("team, threshold, rates, nicknames").eq("user_id", user.id).maybeSingle(),
+      // "*": works before and after the regulars column was added.
+      supabase.from("kegel_settings").select("*").eq("user_id", user.id).maybeSingle(),
       supabase
         .from("kegel_games")
         .select("id, played_on, matchday, season, opponent, home, threshold, rates, lines, note, created_at")
@@ -38,6 +39,7 @@ export const kegelnLoaders = {
             threshold: settings.threshold ?? defaultSettings.threshold,
             rates: cleanRates(settings.rates),
             nicknames: (settings.nicknames ?? {}) as Record<string, string>,
+            regulars: cleanRegulars(settings.regulars),
           }
         : defaultSettings,
       games: ((games ?? []) as GameRow[]).map((row) => ({

@@ -1,6 +1,6 @@
 "use client";
 
-import { CopyIcon, PencilIcon, PlusIcon, TrashIcon } from "lucide-react";
+import { CopyIcon, Grid3x3Icon, Loader2Icon, PencilIcon, PlusIcon, TrashIcon } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -8,13 +8,16 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ViewLink as Link, useViewNavigate } from "@/lib/query/view-link";
+import { cn } from "@/lib/utils";
 import { deleteGame, setSeasonPaid } from "./actions";
 import { displayName, feesOf, formatEuro, gameSum, nameKey, openSum, paidKey, type Game } from "./data";
 import { GameEditor } from "./editor";
 import { FeeTable } from "./fee-table";
 import { RulesView } from "./rules";
 import { SettingsView } from "./settings";
-import { PATH, useKegelnData, usePatch, useRefresh } from "./store";
+import { SheetView } from "./sheet-view";
+import { isPending, PATH, useKegelnData, usePatch, useRefresh } from "./store";
+import { press } from "./ui";
 
 const tabs = [
   { id: "games", label: "Spiele" },
@@ -39,11 +42,16 @@ export function KegelnApp() {
   const tab = tabs.find((entry) => entry.id === searchParams.get("tab"))?.id ?? "games";
   const { games } = useKegelnData();
 
-  if (view === "new") return <Page title="Neues Spiel" back={PATH}><GameEditor /></Page>;
+  if (view === "new")
+    return (
+      <Page title="Neues Spiel" back={PATH} wide>
+        <GameEditor />
+      </Page>
+    );
   const game = id ? games.find((entry) => entry.id === id) : undefined;
   if (view === "edit" && game) {
     return (
-      <Page title="Spiel bearbeiten" back={`${PATH}?view=game&id=${game.id}`}>
+      <Page title="Spiel bearbeiten" back={`${PATH}?view=game&id=${game.id}`} wide>
         <GameEditor game={game} />
       </Page>
     );
@@ -59,9 +67,11 @@ export function KegelnApp() {
               <Link
                 href={entry.id === "games" ? PATH : `${PATH}?tab=${entry.id}`}
                 aria-current={entry.id === tab ? "page" : undefined}
-                className={`flex h-9 items-center justify-center rounded-md px-2 text-sm whitespace-nowrap sm:px-3 transition-colors ${
-                  entry.id === tab ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"
-                }`}
+                className={cn(
+                  "flex h-10 items-center justify-center rounded-md px-2 text-sm whitespace-nowrap sm:h-9 sm:px-3",
+                  press,
+                  entry.id === tab ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
               >
                 {entry.label}
               </Link>
@@ -77,11 +87,11 @@ export function KegelnApp() {
   );
 }
 
-function Page({ title, back, children }: { title: string; back: string; children: React.ReactNode }) {
+function Page({ title, back, wide = false, children }: { title: string; back: string; wide?: boolean; children: React.ReactNode }) {
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className={cn("mx-auto space-y-4", wide ? "max-w-6xl" : "max-w-3xl")}>
       <div>
-        <Link href={back} className="text-sm text-muted-foreground hover:text-foreground">
+        <Link href={back} className="-ml-2 inline-flex h-10 items-center rounded-md px-2 text-sm text-muted-foreground transition-colors hover:text-foreground active:bg-muted">
           ← Zurück
         </Link>
         <h2 className="mt-1 text-xl font-semibold">{title}</h2>
@@ -96,7 +106,7 @@ function GamesList() {
   const paidSet = useMemo(() => new Set(paid), [paid]);
   return (
     <div className="space-y-4">
-      <Button asChild size="lg" className="h-14 w-full text-base">
+      <Button asChild size="lg" className={cn("h-14 w-full text-base", press)}>
         <Link href={`${PATH}?view=new`}>
           <PlusIcon className="size-5" /> Neues Spiel einlesen
         </Link>
@@ -111,7 +121,10 @@ function GamesList() {
             const open = openSum(game, paidSet);
             return (
               <li key={game.id}>
-                <Link href={`${PATH}?view=game&id=${game.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/50">
+                <Link
+                  href={`${PATH}?view=game&id=${game.id}`}
+                  className="flex min-h-16 items-center gap-3 px-4 py-3 transition-colors duration-150 hover:bg-muted/50 active:bg-muted"
+                >
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{gameTitle(game)}</p>
                     <p className="text-xs text-muted-foreground">
@@ -122,7 +135,9 @@ function GamesList() {
                   </div>
                   <div className="text-right tabular-nums">
                     <p className="font-semibold">{formatEuro(gameSum(game))}</p>
-                    <p className="text-xs text-muted-foreground">{open > 0 ? `${formatEuro(open)} offen` : "bezahlt"}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {isPending(game.id) ? "speichert …" : open > 0 ? `${formatEuro(open)} offen` : "bezahlt"}
+                    </p>
                   </div>
                 </Link>
               </li>
@@ -138,8 +153,12 @@ function GameView({ game }: { game: Game }) {
   const { settings } = useKegelnData();
   const refresh = useRefresh();
   const navigate = useViewNavigate();
+  const patch = usePatch();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const total = gameSum(game);
+  const pending = isPending(game.id);
+  const hasSheets = game.lines.some((line) => line.wurfschein.length > 0);
 
   // For the team chat: one line per player who owes something.
   function copy() {
@@ -154,10 +173,18 @@ function GameView({ game }: { game: Game }) {
     );
   }
 
-  async function remove() {
-    await deleteGame(game.id).catch(() => toast.error("Nicht gelöscht."));
-    await refresh();
+  // Gone at once; back if the server says no.
+  function remove() {
+    const removed = game;
+    patch((data) => ({ ...data, games: data.games.filter((entry) => entry.id !== removed.id) }));
     navigate(PATH, { replace: true });
+    toast.success("Gelöscht");
+    deleteGame(removed.id)
+      .catch(() => {
+        patch((data) => ({ ...data, games: data.games.some((entry) => entry.id === removed.id) ? data.games : [...data.games, removed] }));
+        toast.error("Nicht gelöscht.");
+      })
+      .finally(() => void refresh());
   }
 
   return (
@@ -185,25 +212,46 @@ function GameView({ game }: { game: Game }) {
           </p>
         </CardContent>
       </Card>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={copy}>
+      <p role="status" className="flex h-5 items-center gap-1.5 text-xs text-muted-foreground">
+        {pending && (
+          <>
+            <Loader2Icon className="size-3.5 animate-spin" /> Wird gespeichert …
+          </>
+        )}
+      </p>
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <Button variant="outline" size="lg" className={press} onClick={copy}>
           <CopyIcon /> Als Text kopieren
         </Button>
-        <Button asChild variant="outline">
-          <Link href={`${PATH}?view=edit&id=${game.id}`}>
+        {hasSheets && (
+          <Button variant="outline" size="lg" className={press} onClick={() => setSheetOpen(true)}>
+            <Grid3x3Icon /> Wurfscheine
+          </Button>
+        )}
+        {pending ? (
+          <Button variant="outline" size="lg" disabled>
             <PencilIcon /> Bearbeiten
-          </Link>
-        </Button>
+          </Button>
+        ) : (
+          <Button asChild variant="outline" size="lg" className={press}>
+            <Link href={`${PATH}?view=edit&id=${game.id}`}>
+              <PencilIcon /> Bearbeiten
+            </Link>
+          </Button>
+        )}
         {confirmDelete ? (
-          <Button variant="destructive" onClick={() => void remove()}>
+          <Button variant="destructive" size="lg" className={cn("animate-in fade-in-0 zoom-in-95", press)} onClick={remove} disabled={pending}>
             <TrashIcon /> Wirklich löschen
           </Button>
         ) : (
-          <Button variant="ghost" onClick={() => setConfirmDelete(true)}>
+          <Button variant="ghost" size="lg" className={press} onClick={() => setConfirmDelete(true)} disabled={pending}>
             <TrashIcon /> Löschen
           </Button>
         )}
       </div>
+      {hasSheets && (
+        <SheetView lines={game.lines} open={sheetOpen} onOpenChange={setSheetOpen} start={0} nicknames={settings.nicknames} />
+      )}
     </Page>
   );
 }
@@ -224,6 +272,8 @@ function SeasonView() {
     const byKey = new Map<string, { key: string; name: string; games: number; errors: number; sum: number; paid: boolean }>();
     for (const game of inSeason) {
       for (const line of game.lines) {
+        // Aushilfen aren't in this team's fund.
+        if (line.guest) continue;
         const key = nameKey(line.name);
         const entry = byKey.get(key) ?? { key, name: line.name, games: 0, errors: 0, sum: 0, paid: paidSet.has(paidKey(game.season, line.name)) };
         entry.games += line.started ? 1 : 0;

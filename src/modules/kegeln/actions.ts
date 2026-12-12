@@ -3,7 +3,7 @@
 import { getCurrentUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { readReport, readThrowSheets, type Upload } from "./ai";
-import { cleanLine, cleanRates, DEFAULT_TEAM, DEFAULT_THRESHOLD, nameKey, type Game, type Report, type Settings, type ThrowSheet } from "./data";
+import { cleanLine, cleanRates, cleanRegulars, DEFAULT_TEAM, DEFAULT_THRESHOLD, nameKey, type Game, type Report, type Settings, type ThrowSheet } from "./data";
 
 // Games and settings are written with the user's own Supabase client, so RLS
 // enforces ownership and access to the 'kegeln' module. Reading a document
@@ -122,6 +122,18 @@ export async function deleteGame(id: string) {
 
 export async function saveSettings(input: Settings): Promise<Result> {
   const { user, supabase } = await requireAccess();
+  // Thrown errors (no access, database down) come back as a message, so the
+  // browser can undo what it already showed.
+  try {
+    await writeSettings(user.id, supabase, input);
+    return {};
+  } catch (error) {
+    console.error("Kegeln settings not saved:", error);
+    return { error: "Einstellungen nicht gespeichert." };
+  }
+}
+
+async function writeSettings(userId: string, supabase: Awaited<ReturnType<typeof createClient>>, input: Settings) {
   const threshold = Math.round(Number(input.threshold));
   const nicknames: Record<string, string> = {};
   for (const [key, value] of Object.entries(input.nicknames ?? {}).slice(0, 100)) {
@@ -133,14 +145,14 @@ export async function saveSettings(input: Settings): Promise<Result> {
     await supabase
       .from("kegel_settings")
       .upsert({
-        user_id: user.id,
+        user_id: userId,
         team: text(input.team, 80) || DEFAULT_TEAM,
         threshold: Number.isFinite(threshold) && threshold > 0 && threshold < 1200 ? threshold : DEFAULT_THRESHOLD,
         rates: cleanRates(input.rates),
         nicknames,
+        regulars: cleanRegulars(input.regulars),
         updated_at: new Date().toISOString(),
       })
       .select("user_id"),
   );
-  return {};
 }
