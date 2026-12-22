@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpenIcon, CalendarCheckIcon, CalendarPlusIcon, ChevronLeftIcon, ChevronRightIcon, ListChecksIcon, PalmtreeIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UsersIcon } from "lucide-react";
+import { BookOpenIcon, CalendarCheckIcon, CalendarPlusIcon, ChevronLeftIcon, ChevronRightIcon, ListChecksIcon, PalmtreeIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, TrophyIcon, UsersIcon } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { FormPending } from "@/components/form-pending";
@@ -68,6 +68,7 @@ import { Planner } from "./planner";
 import { Players } from "./players";
 import { PrintPicker } from "./print-many";
 import { PrintSheet, PrintSheets, sheetFor } from "./print-sheet";
+import { RaabMatch } from "./raab-view";
 import { LiveBadge, PrintButton, SessionPlan } from "./session-plan";
 import { starterExercises } from "./starter";
 import { useTennis } from "./use-tennis";
@@ -90,6 +91,7 @@ export function TennisApp() {
       />
     );
   }
+  if (param("raab")) return <RaabView />;
   if (param("holidays")) return <HolidaysView />;
   if (param("principles")) return <PrinciplesView />;
   const sessionId = param("session");
@@ -285,6 +287,14 @@ function Overview() {
         </section>
 
         <div className="space-y-2">
+          <Link href={`${PATH}?raab=1`} className="flex min-h-14 items-center gap-3 rounded-xl border bg-card px-4 shadow-xs active:bg-accent">
+            <TrophyIcon className="size-5 text-muted-foreground" />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span>Schlag den Raab</span>
+              <span className="truncate text-xs text-muted-foreground">Spiele auslosen, Runden und Punkte zählen</span>
+            </span>
+            <ChevronRightIcon className="size-4 text-muted-foreground" />
+          </Link>
           <Link href={`${PATH}?exercises=1`} className="flex min-h-14 items-center gap-3 rounded-xl border bg-card px-4 shadow-xs active:bg-accent">
             <BookOpenIcon className="size-5 text-muted-foreground" />
             <span className="flex-1">Übungssammlung</span>
@@ -335,6 +345,20 @@ const formatRange = (holiday: Holiday) =>
   holiday.startDate === holiday.endDate
     ? formatSessionDate(holiday.startDate)
     : `${formatSessionDate(holiday.startDate)} – ${formatSessionDate(holiday.endDate)}`;
+
+// --- Schlag den Raab ------------------------------------------------------------
+
+function RaabView() {
+  return (
+    <div className="mx-auto max-w-2xl space-y-4">
+      <div className="-ml-2 flex items-center gap-1">
+        <BackLink />
+        <h2 className="min-w-0 flex-1 truncate text-xl font-semibold tracking-tight">Schlag den Raab</h2>
+      </div>
+      <RaabMatch />
+    </div>
+  );
+}
 
 // --- Principles -----------------------------------------------------------------
 
