@@ -68,7 +68,8 @@ import { Planner } from "./planner";
 import { Players } from "./players";
 import { PrintPicker } from "./print-many";
 import { PrintSheet, PrintSheets, sheetFor } from "./print-sheet";
-import { RaabMatch } from "./raab-view";
+import { RaabPlay } from "./raab-play";
+import { RaabSetup } from "./raab-view";
 import { LiveBadge, PrintButton, SessionPlan } from "./session-plan";
 import { starterExercises } from "./starter";
 import { useTennis } from "./use-tennis";
@@ -91,6 +92,7 @@ export function TennisApp() {
       />
     );
   }
+  if (param("raab") === "play") return <RaabPlay />;
   if (param("raab")) return <RaabView />;
   if (param("holidays")) return <HolidaysView />;
   if (param("principles")) return <PrinciplesView />;
@@ -355,7 +357,7 @@ function RaabView() {
         <BackLink />
         <h2 className="min-w-0 flex-1 truncate text-xl font-semibold tracking-tight">Schlag den Raab</h2>
       </div>
-      <RaabMatch />
+      <RaabSetup />
     </div>
   );
 }

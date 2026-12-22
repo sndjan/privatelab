@@ -192,6 +192,8 @@ export const raabGames: RaabGame[] = [
 
 export const gameById = (id: string) => raabGames.find((game) => game.id === id);
 
+export const levelRule = (game: RaabGame, level: Level) => (level === "medium" ? "" : game[level]);
+
 export const maxPlayers = 8;
 
 export type Match = {
@@ -201,6 +203,8 @@ export type Match = {
   trainer: boolean;
   trainerScore: number;
   level: Level;
+  // Whether the wheel makes sounds.
+  sound: boolean;
   // Games switched off in the list.
   off: string[];
   // The game of every round so far, the running round last.
@@ -217,6 +221,7 @@ export const freshMatch: Match = {
   trainer: false,
   trainerScore: 0,
   level: "medium",
+  sound: true,
   off: [],
   rounds: [],
   used: [],
@@ -293,6 +298,7 @@ function parseMatch(raw: string | null): Match {
       trainer,
       trainerScore: points(value.trainerScore),
       level: levels.find((level) => level.id === value.level)?.id ?? freshMatch.level,
+      sound: value.sound !== false,
       off: ids(value.off),
       rounds: ids(value.rounds),
       used: ids(value.used),
