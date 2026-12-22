@@ -10,16 +10,17 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import {
   drawGame,
-  fitsCount,
   freshMatch,
   gameById,
   getMatch,
   levels,
   maxPlayers,
-  minPlayers,
+  misfit,
   playGame,
   poolOf,
   raabGames,
+  removeLastPlayer,
+  setTrainer,
   subscribeMatch,
   undoRound,
   updateMatch,
@@ -47,7 +48,7 @@ export function RaabMatch() {
   const extra = game && levelRule(game, match.level);
   const levelName = levels.find((level) => level.id === match.level)!.name;
   const spinning = flash !== null;
-  const best = Math.max(...match.players.map((player) => player.score));
+  const best = Math.max(match.trainer ? match.trainerScore : 0, ...match.players.map((player) => player.score));
   const started = round > 0 || best > 0;
 
   function draw(replace: boolean) {
@@ -79,7 +80,7 @@ export function RaabMatch() {
   async function removePlayer() {
     const last = match.players.at(-1)!;
     if (last.score > 0) {
-      const name = last.name || `Spieler ${match.players.length}`;
+      const name = last.name || `Kind ${match.players.length}`;
       const ok = await confirmDialog({
         title: `${name} entfernen?`,
         description: "Name und Punkte gehen verloren.",
@@ -87,7 +88,7 @@ export function RaabMatch() {
       });
       if (!ok) return;
     }
-    updateMatch((current) => ({ ...current, players: current.players.slice(0, -1) }));
+    updateMatch(removeLastPlayer);
   }
 
   async function restart() {
@@ -100,6 +101,7 @@ export function RaabMatch() {
     updateMatch((current) => ({
       ...current,
       players: current.players.map((player) => ({ ...player, score: 0 })),
+      trainerScore: 0,
       rounds: [],
       used: [],
     }));
@@ -109,14 +111,14 @@ export function RaabMatch() {
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">
-          <h3 className="px-1 text-sm font-medium text-muted-foreground">Personen</h3>
+          <h3 className="px-1 text-sm font-medium text-muted-foreground">Kinder</h3>
           <div className="flex h-11 items-center justify-between rounded-md border bg-card">
             <Button
               variant="ghost"
               size="icon"
               className="size-10"
-              aria-label="Eine Person weniger"
-              disabled={spinning || match.players.length <= minPlayers}
+              aria-label="Ein Kind weniger"
+              disabled={spinning || match.players.length <= 1}
               onClick={() => void removePlayer()}
             >
               <MinusIcon />
@@ -128,7 +130,7 @@ export function RaabMatch() {
               variant="ghost"
               size="icon"
               className="size-10"
-              aria-label="Eine Person mehr"
+              aria-label="Ein Kind mehr"
               disabled={spinning || match.players.length >= maxPlayers}
               onClick={() => updateMatch((current) => ({ ...current, players: [...current.players, { name: "", score: 0 }] }))}
             >
@@ -157,6 +159,17 @@ export function RaabMatch() {
             ))}
           </ToggleGroup>
         </div>
+        <label className="col-span-2 flex min-h-11 cursor-pointer items-center gap-3 rounded-md border bg-card px-3 py-2 active:bg-accent">
+          <Checkbox
+            checked={match.trainer}
+            disabled={spinning}
+            onCheckedChange={(checked) => updateMatch((current) => setTrainer(current, checked === true))}
+          />
+          <span className="flex min-w-0 flex-col">
+            <span>Ich spiele mit</span>
+            <span className="text-xs text-muted-foreground">Nur Spiele, bei denen du nicht zuspielen musst, mit Handicap für dich</span>
+          </span>
+        </label>
       </div>
 
       <section aria-label="Aktuelle Runde" className="space-y-4 rounded-xl bg-hero p-5 text-hero-foreground">
@@ -175,6 +188,11 @@ export function RaabMatch() {
               {extra && (
                 <p className="text-hero-bar">
                   <span className="font-semibold">{levelName}:</span> {extra}
+                </p>
+              )}
+              {match.trainer && game.trainer && (
+                <p className="text-hero-bar">
+                  <span className="font-semibold">Dein Handicap:</span> {game.trainer}
                 </p>
               )}
             </>
@@ -210,47 +228,36 @@ export function RaabMatch() {
       <section aria-label="Punktestand" className="space-y-1.5">
         <h3 className="px-1 text-sm font-medium text-muted-foreground">Punktestand</h3>
         <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-          {match.players.map((player, index) => {
-            const name = player.name || `Spieler ${index + 1}`;
-            const leads = best > 0 && player.score === best;
-            return (
-              <li key={index} className="flex items-center gap-1 py-2 pr-2 pl-3">
-                <TrophyIcon className={cn("size-4 shrink-0", leads ? "text-brand" : "invisible")} aria-hidden />
-                <Input
-                  value={player.name}
-                  onChange={(event) => setPlayer(index, { name: event.target.value })}
-                  placeholder={`Spieler ${index + 1}`}
-                  aria-label={`Name von Spieler ${index + 1}`}
-                  maxLength={30}
-                  autoComplete="off"
-                  enterKeyHint="done"
-                  className="h-11 min-w-0 flex-1 border-0 px-2 shadow-none dark:bg-transparent"
-                />
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="size-11"
-                  aria-label={`Ein Punkt weniger für ${name}`}
-                  disabled={player.score === 0}
-                  onClick={() => setPlayer(index, { score: player.score - 1 })}
-                >
-                  <MinusIcon />
-                </Button>
-                <span className="w-12 text-center font-mono text-2xl" aria-live="polite">
-                  {player.score}
-                </span>
-                <Button
-                  variant="brand"
-                  size="icon"
-                  className="size-11"
-                  aria-label={`Ein Punkt mehr für ${name}`}
-                  onClick={() => setPlayer(index, { score: player.score + 1 })}
-                >
-                  <PlusIcon />
-                </Button>
-              </li>
-            );
-          })}
+          {match.players.map((player, index) => (
+            <ScoreRow
+              key={index}
+              name={player.name || `Kind ${index + 1}`}
+              score={player.score}
+              leads={best > 0 && player.score === best}
+              onScore={(score) => setPlayer(index, { score })}
+            >
+              <Input
+                value={player.name}
+                onChange={(event) => setPlayer(index, { name: event.target.value })}
+                placeholder={`Kind ${index + 1}`}
+                aria-label={`Name von Kind ${index + 1}`}
+                maxLength={30}
+                autoComplete="off"
+                enterKeyHint="done"
+                className="h-11 min-w-0 flex-1 border-0 px-2 shadow-none dark:bg-transparent"
+              />
+            </ScoreRow>
+          ))}
+          {match.trainer && (
+            <ScoreRow
+              name="Trainer"
+              score={match.trainerScore}
+              leads={best > 0 && match.trainerScore === best}
+              onScore={(trainerScore) => updateMatch((current) => ({ ...current, trainerScore }))}
+            >
+              <span className="min-w-0 flex-1 px-2">Trainer</span>
+            </ScoreRow>
+          )}
         </ul>
       </section>
 
@@ -281,7 +288,8 @@ export function RaabMatch() {
         </h3>
         <ul className="divide-y overflow-hidden rounded-xl border bg-card">
           {raabGames.map((entry) => {
-            const fits = fitsCount(entry, match.players.length);
+            const reason = misfit(entry, match);
+            const fits = !reason;
             const on = fits && !match.off.includes(entry.id);
             const rule = levelRule(entry, match.level);
             return (
@@ -302,17 +310,18 @@ export function RaabMatch() {
                     <span className="flex items-baseline justify-between gap-2">
                       <span className="font-medium">{entry.name}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">
-                        {!fits
-                          ? entry.maxPlayers === 2
-                            ? "nur zu zweit"
-                            : `bis ${entry.maxPlayers} Personen`
-                          : match.rounds.includes(entry.id) && "schon gespielt"}
+                        {reason || (match.rounds.includes(entry.id) && "schon gespielt")}
                       </span>
                     </span>
                     <span className="block text-sm text-muted-foreground">{entry.rules}</span>
                     {rule && (
                       <span className="block text-sm">
                         <span className="font-medium">{levelName}:</span> {rule}
+                      </span>
+                    )}
+                    {match.trainer && entry.trainer && (
+                      <span className="block text-sm">
+                        <span className="font-medium">Dein Handicap:</span> {entry.trainer}
                       </span>
                     )}
                   </span>
@@ -329,5 +338,43 @@ export function RaabMatch() {
         </Button>
       )}
     </div>
+  );
+}
+
+// One player's line in the score: who, and the points to count by hand.
+function ScoreRow({
+  name,
+  score,
+  leads,
+  onScore,
+  children,
+}: {
+  name: string;
+  score: number;
+  leads: boolean;
+  onScore: (score: number) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <li className="flex items-center gap-1 py-2 pr-2 pl-3">
+      <TrophyIcon className={cn("size-4 shrink-0", leads ? "text-brand" : "invisible")} aria-hidden />
+      {children}
+      <Button
+        variant="outline"
+        size="icon"
+        className="size-11"
+        aria-label={`Ein Punkt weniger für ${name}`}
+        disabled={score === 0}
+        onClick={() => onScore(score - 1)}
+      >
+        <MinusIcon />
+      </Button>
+      <span className="w-12 text-center font-mono text-2xl" aria-live="polite">
+        {score}
+      </span>
+      <Button variant="brand" size="icon" className="size-11" aria-label={`Ein Punkt mehr für ${name}`} onClick={() => onScore(score + 1)}>
+        <PlusIcon />
+      </Button>
+    </li>
   );
 }
