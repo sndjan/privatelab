@@ -189,8 +189,10 @@ export function RulesView() {
               Prüfen lässt sich das pro Spiel umstellen. Ohne Liste zahlen alle.
             </li>
             <li>
-              Bei einer Auswechslung zur Hälfte teilen sich beide Spieler die Kosten: jeder zahlt von allem die Hälfte. Strafen für
-              unsportliches Verhalten oder Zuspätkommen zahlt jeder selbst und ganz.
+              Auswechslung: Fehler, Zweier, Goldene und Maß zahlt jeder für seine eigenen Würfe. Die allgemeinen Kosten des Blocks
+              (Startgebühr, Punkt verloren, unter {threshold}) gehen nach Durchgängen: 2 zu 2 teilen sich beide, wer 3 Durchgänge gespielt hat,
+              zahlt sie allein. Bei einem Wechsel mit einer Aushilfe zahlt der Stammspieler sie komplett. Unsportlich und zu spät zahlt jeder
+              selbst und ganz.
             </li>
             <li>Gespeicherte Spiele behalten die Beträge, mit denen sie eingelesen wurden.</li>
           </ul>

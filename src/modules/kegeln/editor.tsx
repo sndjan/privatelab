@@ -30,11 +30,14 @@ import {
   cleanRegulars,
   displayName,
   emptyLine,
-  feesOf,
   formatEuro,
+  generalShare,
+  linesFees,
   linesFromReport,
   matchLine,
+  partnersOf,
   seasonOf,
+  swapLabel,
   type Game,
   type Line,
 } from "./data";
@@ -96,7 +99,7 @@ export function GameEditor({ game }: { game?: Game }) {
   const setEditing = (index: number | null) => setEditingState((current) => (index === null ? (current ? { ...current, open: false } : null) : { index, open: true }));
   const [sheetFor, setSheetFor] = useState<number | null>(null);
   const hasLines = draft.lines.length > 0;
-  const total = draft.lines.reduce((sum, line) => sum + feesOf(line, draft.rates, draft.threshold).sum, 0);
+  const total = linesFees(draft.lines, draft.rates, draft.threshold).reduce((sum, fees) => sum + fees.sum, 0);
 
   const setLine = (index: number, change: Partial<Line>) =>
     setDraft((current) => ({ ...current, lines: current.lines.map((line, i) => (i === index ? { ...line, ...change } : line)) }));
@@ -652,7 +655,7 @@ function summaryOf(line: Line) {
     line.twos ? `${line.twos}× 2er` : "",
     line.golden ? `${line.golden}× Gold.` : "",
     line.mass ? "Maß" : "",
-    line.half ? "½" : "",
+    swapLabel(line, true),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -670,11 +673,12 @@ function PlayerList({
   nicknames: Record<string, string>;
   onOpen: (index: number) => void;
 }) {
+  const fees = linesFees(lines, draft.rates, draft.threshold);
   return (
     <ul className="divide-y overflow-hidden rounded-2xl border bg-card md:hidden">
       {lines.map((line, index) => {
         const flag = flagOf(line);
-        const sum = feesOf(line, draft.rates, draft.threshold).sum;
+        const sum = fees[index].sum;
         return (
           <li key={index}>
             <button
@@ -735,6 +739,7 @@ function PlayerTable({
   onChange: (index: number, change: Partial<Line>) => void;
   onMore: (index: number) => void;
 }) {
+  const fees = linesFees(lines, draft.rates, draft.threshold);
   return (
     <div className="hidden overflow-x-auto rounded-2xl border bg-card md:block">
       <table className="w-full min-w-[760px] border-separate border-spacing-0 text-sm">
@@ -757,7 +762,7 @@ function PlayerTable({
         <tbody>
           {lines.map((line, index) => {
             const flag = flagOf(line);
-            const sum = feesOf(line, draft.rates, draft.threshold).sum;
+            const sum = fees[index].sum;
             const set = (change: Partial<Line>) => onChange(index, change);
             const count = (value: number | null) => value ?? 0;
             return (
@@ -837,7 +842,11 @@ function PlayerTable({
                 </td>
                 <td className="text-right font-semibold whitespace-nowrap tabular-nums">
                   {formatEuro(sum)}
-                  {line.guest && <span className="block text-xs font-normal text-muted-foreground">Aushilfe</span>}
+                  {line.guest ? (
+                    <span className="block text-xs font-normal text-muted-foreground">Aushilfe</span>
+                  ) : (
+                    line.half && <span className="block text-xs font-normal text-muted-foreground">{swapLabel(line, true)}</span>
+                  )}
                 </td>
                 <td className="pr-3!">
                   <Button type="button" size="icon-sm" variant="ghost" aria-label="Mehr" className={press} onClick={() => onMore(index)}>
@@ -851,6 +860,20 @@ function PlayerTable({
       </table>
     </div>
   );
+}
+
+// What a player of a substitution pays, in words, next to the Durchgänge.
+function swapHint(line: Line, partner: Line | null, threshold: number) {
+  if (line.guest) return "Aushilfe: zahlt nichts.";
+  if (line.sets === null) return "Vor der neuen Regel gespeichert: zahlt alles zur Hälfte. Durchgänge wählen, um neu zu rechnen.";
+  const general = `Startgebühr, Punkt und unter ${threshold}`;
+  const own = "eigene Fehler, 2er, Goldene und Maß";
+  const prefix = partner ? "" : "Den eingewechselten Spieler auch als ausgewechselt markieren. ";
+  if (partner?.guest) return `${prefix}Wechsel mit einer Aushilfe: zahlt ${general} komplett, dazu ${own}.`;
+  const share = generalShare(line, partner);
+  if (share === 1) return `${prefix}Zahlt ${general} komplett, dazu ${own}.`;
+  if (share === 0.5) return `${prefix}Zahlt ${general} zur Hälfte, dazu ${own}.`;
+  return `${prefix}Keine allgemeinen Kosten, nur ${own}.`;
 }
 
 // Everything about one player: on a phone the only place to edit, from md on
@@ -878,8 +901,10 @@ function PlayerSheet({
   const line = shownIndex !== null ? draft.lines[shownIndex] : undefined;
   const open = wanted && line !== undefined;
   const set = (change: Partial<Line>) => shownIndex !== null && onChange(shownIndex, change);
-  const sum = line ? feesOf(line, draft.rates, draft.threshold).sum : 0;
+  const sum = line && shownIndex !== null ? linesFees(draft.lines, draft.rates, draft.threshold)[shownIndex].sum : 0;
   const nickname = line ? displayName(line.name, nicknames) : "";
+  const partnerIndex = shownIndex !== null ? (partnersOf(draft.lines)[shownIndex] ?? null) : null;
+  const partner = partnerIndex !== null ? draft.lines[partnerIndex] : null;
 
   return (
     <Sheet
@@ -935,10 +960,33 @@ function PlayerSheet({
           <div className="divide-y overflow-hidden rounded-xl border">
             <Switch label="Gespielt" hint="Startgebühr" checked={line.started} onChange={(value) => set({ started: value })} />
             <Switch label="Maß" checked={line.mass} onChange={(value) => set({ mass: value })} />
-            <Switch label="Ausgewechselt" hint="Halbe Kosten" checked={line.half} onChange={(value) => set({ half: value })} />
+            <Switch
+              label="Ausgewechselt"
+              hint="Wechsel während des Spiels"
+              checked={line.half}
+              onChange={(value) => set({ half: value, sets: value ? (line.sets ?? 2) : null })}
+            />
             {draft.rates.conduct > 0 && <Switch label="Unsportlich" checked={line.conduct} onChange={(value) => set({ conduct: value })} />}
             {draft.rates.late > 0 && <Switch label="Zu spät" checked={line.late} onChange={(value) => set({ late: value })} />}
           </div>
+          {line.half && (
+            <div className="animate-in space-y-1.5 duration-200 fade-in-0 motion-reduce:animate-none">
+              <p className="text-xs text-muted-foreground">
+                Durchgänge gespielt
+                {partner && ` · Wechsel mit ${partner.name ? displayName(partner.name, nicknames) : "?"}`}
+              </p>
+              <Segmented
+                label="Durchgänge gespielt"
+                value={line.sets}
+                onChange={(value) => {
+                  set({ sets: value });
+                  if (partnerIndex !== null) onChange(partnerIndex, { sets: 4 - value });
+                }}
+                options={[1, 2, 3].map((value) => ({ value, label: `${value} von 4`, tone: "dark" as const }))}
+              />
+              <p className="text-xs leading-relaxed text-muted-foreground">{swapHint(line, partner, draft.threshold)}</p>
+            </div>
+          )}
           {line.wurfschein.length > 0 && (
             <Button variant="outline" size="lg" className={cn("h-11 w-full", press)} onClick={() => onSheet(shownIndex)}>
               Wurfschein Wurf für Wurf ansehen

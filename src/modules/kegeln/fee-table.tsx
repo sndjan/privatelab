@@ -1,6 +1,6 @@
 "use client";
 
-import { columns, displayName, feesOf, formatEuro, type Fees, type Line, type Rates } from "./data";
+import { columns, displayName, formatEuro, linesFees, swapLabel, type Fees, type Line, type Rates } from "./data";
 
 type Row = { line: Line; fees: Fees };
 type Props = {
@@ -15,7 +15,8 @@ type Props = {
 // the spreadsheet, one column per kind of fee with its amount in the header.
 export function FeeTable(props: Props) {
   const { lines, rates, threshold } = props;
-  const rows = lines.map((line) => ({ line, fees: feesOf(line, rates, threshold) }));
+  const fees = linesFees(lines, rates, threshold);
+  const rows = lines.map((line, index) => ({ line, fees: fees[index] }));
   // A fee switched off in the settings (0 €) is left out.
   const shown = columns.filter((column) => rates[column.id] > 0);
   return (
@@ -57,7 +58,7 @@ function FeeList({ rows, shown, threshold, nicknames }: Inner) {
                 {row.line.guest ? (
                   <span className="font-normal text-muted-foreground"> (Aushilfe)</span>
                 ) : (
-                  row.line.half && <span className="font-normal text-muted-foreground"> (ausgewechselt, halbe Kosten)</span>
+                  row.line.half && <span className="font-normal text-muted-foreground"> ({swapLabel(row.line)})</span>
                 )}
               </p>
               <p className="text-xs leading-relaxed text-muted-foreground">
@@ -117,7 +118,7 @@ function FeeGrid({ rows, shown, threshold, rates, nicknames }: Inner) {
                 {line.guest ? (
                   <span className="font-normal"> (Aushilfe)</span>
                 ) : (
-                  line.half && <span className="font-normal text-muted-foreground"> (½)</span>
+                  line.half && <span className="font-normal text-muted-foreground"> ({swapLabel(line, true)})</span>
                 )}
               </th>
               {shown.map((column) => (

@@ -98,8 +98,13 @@ const reportSchema = {
           mp: { type: ["number", "null"], description: "Mannschaftspunkt of this player: 1, 0.5 or 0; null if not printed" },
           handMarks: { type: "string", description: "Handwritten letters or marks next to this player's name or block, e.g. 'M' (upper or lower case); empty if none" },
           substitute: { type: "boolean", description: "true if this player was substituted in during the match" },
+          enteredSet: {
+            type: ["integer", "null"],
+            description:
+              "Substitute only: the Satz (2, 3 or 4) they came in at, e.g. 'ab Wurf 61' or their name next to Satz 3 means 3; null if not shown or not a substitute",
+          },
         },
-        required: ["name", "sets", "volle", "abr", "fe", "ges", "sp", "mp", "handMarks", "substitute"],
+        required: ["name", "sets", "volle", "abr", "fe", "ges", "sp", "mp", "handMarks", "substitute", "enteredSet"],
         additionalProperties: false,
       },
     },
@@ -111,7 +116,7 @@ const reportSchema = {
 
 const reportSystem = `You transcribe a German nine-pin bowling (Sportkegeln, 120 Wurf) match report ("Spielbericht", e.g. from the BSKV) from a photo or PDF.
 Layout: the home team ("Gastgeber"/"Heim") is on the left, the guest team ("Gast") on the right. Each player has a block with 4 rows (Sätze/Durchgänge, 30 throws each) and a bold total row. Left blocks read: Volle, Abr, Fe, Ges, SP, MP. Right blocks are mirrored: MP, SP, Ges, Fe, Abr, Volle. MP (Mannschaftspunkt, 1, 0.5 or 0) is printed once per player, in the middle of the block.
-Return only the players of the team the user names. Read every digit carefully: per set Volle + Abr = Ges, and the total row is the sum of the sets; use that to check yourself, but transcribe what is printed. Handwritten additions (like an "M" next to a name) belong in handMarks. If a block lists two players because of a substitution, return both: the starting player with the block's figures and the substitute with sets [] and zeros, substitute true.
+Return only the players of the team the user names. Read every digit carefully: per set Volle + Abr = Ges, and the total row is the sum of the sets; use that to check yourself, but transcribe what is printed. Handwritten additions (like an "M" next to a name) belong in handMarks. If a block lists two players because of a substitution, return both: the starting player with the block's figures (all 4 sets) and the substitute with sets [] and zeros, substitute true, and enteredSet: the Satz the substitute came in at, from a throw number ("ab Wurf 61" = Satz 3) or where the substitute's name stands in the block.
 Ignore the opponent's players and the report's footer.`;
 
 type RawReport = {
@@ -132,6 +137,7 @@ type RawReport = {
     mp: number | null;
     handMarks: string;
     substitute: boolean;
+    enteredSet: number | null;
   }[];
   notes: string;
 };
@@ -165,6 +171,12 @@ export async function readReport(upload: Upload, team: string): Promise<Report> 
       });
     }
     const mp = player.mp === null || player.mp === undefined ? null : Number(player.mp);
+    const substitute = player.substitute === true;
+    const entered = Number(player.enteredSet);
+    const enteredSet = substitute && [2, 3, 4].includes(entered) ? entered : null;
+    if (substitute && enteredSet === null) {
+      warnings.push(`${name}: nicht erkennbar, wann eingewechselt wurde. Angenommen nach 2 Durchgängen, bitte prüfen.`);
+    }
     return {
       name,
       sets,
@@ -173,10 +185,17 @@ export async function readReport(upload: Upload, team: string): Promise<Report> 
       mp: mp === null || ![0, 0.5, 1].includes(mp) ? null : mp,
       // A handwritten "M" next to the name marks a Maß.
       mass: /\bm\b/i.test(text(player.handMarks, 40)),
-      substitute: player.substitute === true,
+      substitute,
+      enteredSet,
     };
   });
   if (players.length === 0) warnings.push(`Keine Spieler von „${team}“ gefunden.`);
+  players.forEach((player, index) => {
+    const starter = players[index - 1];
+    if (player.substitute && starter && starter.sets.length !== 4) {
+      warnings.push(`${starter.name}: Sätze nicht lesbar, alle Fehler des Blocks stehen bei ihm statt bei ${player.name}. Bitte aufteilen.`);
+    }
+  });
   const date = typeof raw.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : null;
   const matchday = Number.isInteger(raw.matchday) && (raw.matchday as number) > 0 && (raw.matchday as number) < 100 ? raw.matchday : null;
   return {

@@ -73,9 +73,12 @@ export type Line = {
   // Penalties ticked by hand, not on any document.
   conduct: boolean;
   late: boolean;
-  // Substituted at half time: the two players share the block's costs, so
-  // each pays half of every fee.
+  // Part of a substitution (Auswechslung): two players share one block.
   half: boolean;
+  // Durchgänge (Sätze of 30 throws) this player threw in a substitution, 1
+  // to 3. null: a game saved before this rule, where both paid half of every
+  // fee (see feesOf).
+  sets: number | null;
   // Aushilfe from another team: on the Spielbericht, but pays nothing.
   guest: boolean;
   // The Wurfschein as read, to show it throw by throw and correct it; empty
@@ -113,7 +116,47 @@ export const columns: { id: keyof Rates; label: string; short: string }[] = [
 
 const noFees: Fees = { start: 0, point: 0, mass: 0, error: 0, golden: 0, two: 0, under: 0, conduct: 0, late: 0, sum: 0 };
 
-export function feesOf(line: Line, rates: Rates, threshold: number): Fees {
+// Costs of the block as a whole, not of one player's throws. In a
+// substitution they go by the Durchgänge played (see generalShare).
+const generalFees = ["start", "point", "under"] as const;
+
+// Share of the block's general costs for one player of a substitution:
+// with an Aushilfe as partner the Stammspieler pays all of them; between two
+// Stammspieler 2 Durchgänge each split them, and 3 against 1 pays all.
+export function generalShare(line: Pick<Line, "sets">, partner: Pick<Line, "guest"> | null) {
+  if (partner?.guest) return 1;
+  const sets = line.sets ?? 2;
+  return sets >= 3 ? 1 : sets === 2 ? 0.5 : 0;
+}
+
+// The partner of every player in a substitution: the players marked as
+// ausgewechselt pair up in order, starter first, as on the Spielbericht.
+export function partnersOf(lines: Line[]): (number | null)[] {
+  const partners: (number | null)[] = lines.map(() => null);
+  let open: number | null = null;
+  lines.forEach((line, index) => {
+    if (!line.half) return;
+    if (open === null) {
+      open = index;
+      return;
+    }
+    partners[open] = index;
+    partners[index] = open;
+    open = null;
+  });
+  return partners;
+}
+
+// Fees of every player of a game, in order.
+export function linesFees(lines: Line[], rates: Rates, threshold: number): Fees[] {
+  const partners = partnersOf(lines);
+  return lines.map((line, index) => {
+    const partner = partners[index];
+    return feesOf(line, rates, threshold, partner === null ? null : lines[partner]);
+  });
+}
+
+export function feesOf(line: Line, rates: Rates, threshold: number, partner: Line | null = null): Fees {
   // An Aushilfe isn't a member of this team's fund.
   if (line.guest) return { ...noFees };
   const played = line.started;
@@ -127,25 +170,40 @@ export function feesOf(line: Line, rates: Rates, threshold: number): Fees {
     two: Math.max(0, line.twos) * rates.two,
     under: played && line.total !== null && line.total < threshold ? rates.under : 0,
   };
-  const shared = line.half
-    ? (Object.fromEntries(Object.entries(full).map(([key, cents]) => [key, Math.round(cents / 2)])) as typeof full)
-    : full;
+  let shared = full;
+  if (line.half && line.sets === null) {
+    // Saved before the Durchgänge rule: both paid half of everything.
+    shared = Object.fromEntries(Object.entries(full).map(([key, cents]) => [key, Math.round(cents / 2)])) as typeof full;
+  } else if (line.half) {
+    // Fehler, 2er, Goldene and Maß belong to the player's own throws; the
+    // block's general costs go by the Durchgänge.
+    const share = generalShare(line, partner);
+    shared = { ...full };
+    for (const key of generalFees) shared[key] = Math.round(full[key] * share);
+  }
   // Penalties are personal: not shared with a substitute, due even without playing.
   const fees = { ...shared, conduct: line.conduct ? rates.conduct : 0, late: line.late ? rates.late : 0 };
   return { ...fees, sum: Object.values(fees).reduce((a, b) => a + b, 0) };
 }
 
+// "2 von 4 Durchgängen" for a player of a substitution; long or short.
+export function swapLabel(line: Pick<Line, "half" | "sets">, short = false) {
+  if (!line.half) return "";
+  if (line.sets === null) return short ? "½" : "ausgewechselt, halbe Kosten";
+  return short ? `${line.sets}/4 Durchg.` : `Wechsel, ${line.sets} von 4 Durchgängen`;
+}
+
 export const gameSum = (game: Pick<Game, "lines" | "rates" | "threshold">) =>
-  game.lines.reduce((sum, line) => sum + feesOf(line, game.rates, game.threshold).sum, 0);
+  linesFees(game.lines, game.rates, game.threshold).reduce((sum, fees) => sum + fees.sum, 0);
 
 // "bezahlt" counts for a whole season: one tick per player and season, kept
 // as a set of paidKey values (season '' = games without a season).
 export const paidKey = (season: string, name: string) => `${season}\n${nameKey(name)}`;
 
 export const openSum = (game: Pick<Game, "lines" | "rates" | "threshold" | "season">, paid: ReadonlySet<string>) =>
-  game.lines
-    .filter((line) => !paid.has(paidKey(game.season, line.name)))
-    .reduce((sum, line) => sum + feesOf(line, game.rates, game.threshold).sum, 0);
+  linesFees(game.lines, game.rates, game.threshold)
+    .filter((_, index) => !paid.has(paidKey(game.season, game.lines[index].name)))
+    .reduce((sum, fees) => sum + fees.sum, 0);
 
 const euro = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 export const formatEuro = (cents: number) => euro.format(cents / 100);
@@ -360,6 +418,8 @@ export type ReportPlayer = {
   mp: number | null;
   mass: boolean;
   substitute: boolean;
+  // For a substitute: the Satz (2 to 4) they came in at; null if unknown.
+  enteredSet: number | null;
 };
 
 export type Report = {
@@ -375,18 +435,37 @@ export type Report = {
 
 export type ThrowSheet = { name: string; sets: SheetSet[] };
 
-// A substitute shares the block of the player before them: both get the
-// block's figures and pay half. Anyone not among the Stammspieler is an
-// Aushilfe and pays nothing.
+// A substitute shares the block of the player before them: both keep the
+// block's Kegel and Mannschaftspunkt, the Fehler go to whoever threw the
+// Satz, and the Durchgänge decide the general costs (see feesOf). Unknown
+// when they came in: after 2 Durchgänge. Anyone not among the Stammspieler
+// is an Aushilfe and pays nothing.
 export function linesFromReport(report: Report, regulars: string[] = []): Line[] {
   const lines: Line[] = [];
+  let previous: ReportPlayer | null = null;
   for (const player of report.players) {
     const starter = lines.at(-1);
-    if (player.substitute && starter) {
+    if (player.substitute && starter && previous && !starter.half) {
+      const entered = player.enteredSet !== null && player.enteredSet >= 2 && player.enteredSet <= 4 ? player.enteredSet : 3;
+      const starterSets = entered - 1;
+      const blockErrors = starter.errors;
+      const starterErrors =
+        previous.sets.length === 4 ? previous.sets.slice(0, starterSets).reduce((sum, set) => sum + set.fe, 0) : blockErrors;
       starter.half = true;
-      lines.push({ ...starter, name: player.name, mass: player.mass, half: true, guest: !isRegular(player.name, regulars) });
+      starter.sets = starterSets;
+      starter.errors = Math.min(blockErrors, starterErrors);
+      lines.push({
+        ...starter,
+        name: player.name,
+        mass: player.mass,
+        errors: Math.max(0, blockErrors - starterErrors),
+        sets: 4 - starterSets,
+        guest: !isRegular(player.name, regulars),
+      });
+      previous = null;
       continue;
     }
+    previous = player;
     lines.push({
       name: player.name,
       started: true,
@@ -400,6 +479,7 @@ export function linesFromReport(report: Report, regulars: string[] = []): Line[]
       conduct: false,
       late: false,
       half: false,
+      sets: null,
       guest: !isRegular(player.name, regulars),
       wurfschein: [],
     });
@@ -420,6 +500,7 @@ export const emptyLine = (name = ""): Line => ({
   conduct: false,
   late: false,
   half: false,
+  sets: null,
   guest: false,
   wurfschein: [],
 });
@@ -459,6 +540,7 @@ export function cleanLine(input: Partial<Line>): Line {
     conduct: input.conduct === true,
     late: input.late === true,
     half: input.half === true,
+    sets: input.half === true && [1, 2, 3].includes(Number(input.sets)) ? Number(input.sets) : null,
     guest: input.guest === true,
     wurfschein: cleanSheet(input.wurfschein),
   };

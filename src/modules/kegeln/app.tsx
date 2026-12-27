@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ViewLink as Link, useViewNavigate } from "@/lib/query/view-link";
 import { cn } from "@/lib/utils";
 import { deleteGame, setSeasonPaid } from "./actions";
-import { displayName, feesOf, formatEuro, gameSum, nameKey, openSum, paidKey, type Game } from "./data";
+import { displayName, formatEuro, gameSum, linesFees, nameKey, openSum, paidKey, type Game } from "./data";
 import { GameEditor } from "./editor";
 import { FeeTable } from "./fee-table";
 import { RulesView } from "./rules";
@@ -162,8 +162,9 @@ function GameView({ game }: { game: Game }) {
 
   // For the team chat: one line per player who owes something.
   function copy() {
+    const fees = linesFees(game.lines, game.rates, game.threshold);
     const lines = game.lines
-      .map((line) => ({ name: displayName(line.name, settings.nicknames), sum: feesOf(line, game.rates, game.threshold).sum }))
+      .map((line, index) => ({ name: displayName(line.name, settings.nicknames), sum: fees[index].sum }))
       .filter((line) => line.sum > 0)
       .map((line) => `${line.name}: ${formatEuro(line.sum)}`);
     const text = [`${gameTitle(game)}${game.playedOn ? ` (${formatDate(game.playedOn)})` : ""}`, ...lines, `Gesamt: ${formatEuro(total)}`].join("\n");
@@ -271,14 +272,15 @@ function SeasonView() {
   const players = useMemo(() => {
     const byKey = new Map<string, { key: string; name: string; games: number; errors: number; sum: number; paid: boolean }>();
     for (const game of inSeason) {
-      for (const line of game.lines) {
+      const fees = linesFees(game.lines, game.rates, game.threshold);
+      for (const [index, line] of game.lines.entries()) {
         // Aushilfen aren't in this team's fund.
         if (line.guest) continue;
         const key = nameKey(line.name);
         const entry = byKey.get(key) ?? { key, name: line.name, games: 0, errors: 0, sum: 0, paid: paidSet.has(paidKey(game.season, line.name)) };
         entry.games += line.started ? 1 : 0;
         entry.errors += line.errors;
-        entry.sum += feesOf(line, game.rates, game.threshold).sum;
+        entry.sum += fees[index].sum;
         byKey.set(key, entry);
       }
     }
