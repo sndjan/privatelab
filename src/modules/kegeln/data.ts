@@ -35,9 +35,26 @@ export type Settings = {
   rates: Rates;
   // Short names for the table, by the name's key (see nameKey), e.g. "Benni".
   nicknames: Record<string, string>;
+  // Stammspieler, as their names. Everyone else on a Spielbericht helps out
+  // from another team (Aushilfe) and pays nothing. Empty: everyone pays.
+  regulars: string[];
 };
 
-export const defaultSettings: Settings = { team: DEFAULT_TEAM, threshold: DEFAULT_THRESHOLD, rates: defaultRates, nicknames: {} };
+export const defaultSettings: Settings = {
+  team: DEFAULT_TEAM,
+  threshold: DEFAULT_THRESHOLD,
+  rates: defaultRates,
+  nicknames: {},
+  regulars: [],
+};
+
+// Whether a player pays into the team's fund: with no Stammspieler set,
+// everyone does.
+export function isRegular(name: string, regulars: string[]) {
+  if (regulars.length === 0) return true;
+  const key = nameKey(name);
+  return regulars.some((regular) => nameKey(regular) === key);
+}
 
 // One player of a match. Counts come from the documents and can be changed
 // by hand before saving.
@@ -56,9 +73,17 @@ export type Line = {
   // Penalties ticked by hand, not on any document.
   conduct: boolean;
   late: boolean;
-  // Substituted at half time: the two players share the block's costs, so
-  // each pays half of every fee.
+  // Part of a substitution (Auswechslung): two players share one block.
   half: boolean;
+  // Durchgänge (Sätze of 30 throws) this player threw in a substitution, 1
+  // to 3. null: a game saved before this rule, where both paid half of every
+  // fee (see feesOf).
+  sets: number | null;
+  // Aushilfe from another team: on the Spielbericht, but pays nothing.
+  guest: boolean;
+  // The Wurfschein as read, to show it throw by throw and correct it; empty
+  // without one.
+  wurfschein: SheetSet[];
 };
 
 export type Game = {
@@ -89,7 +114,51 @@ export const columns: { id: keyof Rates; label: string; short: string }[] = [
   { id: "late", label: "Zu spät", short: "Zu spät" },
 ];
 
-export function feesOf(line: Line, rates: Rates, threshold: number): Fees {
+const noFees: Fees = { start: 0, point: 0, mass: 0, error: 0, golden: 0, two: 0, under: 0, conduct: 0, late: 0, sum: 0 };
+
+// Costs of the block as a whole, not of one player's throws. In a
+// substitution they go by the Durchgänge played (see generalShare).
+const generalFees = ["start", "point", "under"] as const;
+
+// Share of the block's general costs for one player of a substitution:
+// with an Aushilfe as partner the Stammspieler pays all of them; between two
+// Stammspieler 2 Durchgänge each split them, and 3 against 1 pays all.
+export function generalShare(line: Pick<Line, "sets">, partner: Pick<Line, "guest"> | null) {
+  if (partner?.guest) return 1;
+  const sets = line.sets ?? 2;
+  return sets >= 3 ? 1 : sets === 2 ? 0.5 : 0;
+}
+
+// The partner of every player in a substitution: the players marked as
+// ausgewechselt pair up in order, starter first, as on the Spielbericht.
+export function partnersOf(lines: Line[]): (number | null)[] {
+  const partners: (number | null)[] = lines.map(() => null);
+  let open: number | null = null;
+  lines.forEach((line, index) => {
+    if (!line.half) return;
+    if (open === null) {
+      open = index;
+      return;
+    }
+    partners[open] = index;
+    partners[index] = open;
+    open = null;
+  });
+  return partners;
+}
+
+// Fees of every player of a game, in order.
+export function linesFees(lines: Line[], rates: Rates, threshold: number): Fees[] {
+  const partners = partnersOf(lines);
+  return lines.map((line, index) => {
+    const partner = partners[index];
+    return feesOf(line, rates, threshold, partner === null ? null : lines[partner]);
+  });
+}
+
+export function feesOf(line: Line, rates: Rates, threshold: number, partner: Line | null = null): Fees {
+  // An Aushilfe isn't a member of this team's fund.
+  if (line.guest) return { ...noFees };
   const played = line.started;
   const full = {
     start: played ? rates.start : 0,
@@ -101,25 +170,40 @@ export function feesOf(line: Line, rates: Rates, threshold: number): Fees {
     two: Math.max(0, line.twos) * rates.two,
     under: played && line.total !== null && line.total < threshold ? rates.under : 0,
   };
-  const shared = line.half
-    ? (Object.fromEntries(Object.entries(full).map(([key, cents]) => [key, Math.round(cents / 2)])) as typeof full)
-    : full;
+  let shared = full;
+  if (line.half && line.sets === null) {
+    // Saved before the Durchgänge rule: both paid half of everything.
+    shared = Object.fromEntries(Object.entries(full).map(([key, cents]) => [key, Math.round(cents / 2)])) as typeof full;
+  } else if (line.half) {
+    // Fehler, 2er, Goldene and Maß belong to the player's own throws; the
+    // block's general costs go by the Durchgänge.
+    const share = generalShare(line, partner);
+    shared = { ...full };
+    for (const key of generalFees) shared[key] = Math.round(full[key] * share);
+  }
   // Penalties are personal: not shared with a substitute, due even without playing.
   const fees = { ...shared, conduct: line.conduct ? rates.conduct : 0, late: line.late ? rates.late : 0 };
   return { ...fees, sum: Object.values(fees).reduce((a, b) => a + b, 0) };
 }
 
+// "2 von 4 Durchgängen" for a player of a substitution; long or short.
+export function swapLabel(line: Pick<Line, "half" | "sets">, short = false) {
+  if (!line.half) return "";
+  if (line.sets === null) return short ? "½" : "ausgewechselt, halbe Kosten";
+  return short ? `${line.sets}/4 Durchg.` : `Wechsel, ${line.sets} von 4 Durchgängen`;
+}
+
 export const gameSum = (game: Pick<Game, "lines" | "rates" | "threshold">) =>
-  game.lines.reduce((sum, line) => sum + feesOf(line, game.rates, game.threshold).sum, 0);
+  linesFees(game.lines, game.rates, game.threshold).reduce((sum, fees) => sum + fees.sum, 0);
 
 // "bezahlt" counts for a whole season: one tick per player and season, kept
 // as a set of paidKey values (season '' = games without a season).
 export const paidKey = (season: string, name: string) => `${season}\n${nameKey(name)}`;
 
 export const openSum = (game: Pick<Game, "lines" | "rates" | "threshold" | "season">, paid: ReadonlySet<string>) =>
-  game.lines
-    .filter((line) => !paid.has(paidKey(game.season, line.name)))
-    .reduce((sum, line) => sum + feesOf(line, game.rates, game.threshold).sum, 0);
+  linesFees(game.lines, game.rates, game.threshold)
+    .filter((_, index) => !paid.has(paidKey(game.season, game.lines[index].name)))
+    .reduce((sum, fees) => sum + fees.sum, 0);
 
 const euro = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 export const formatEuro = (cents: number) => euro.format(cents / 100);
@@ -170,8 +254,124 @@ export function matchLine(lines: Pick<Line, "name">[], name: string) {
 
 // --- Wurfschein -----------------------------------------------------------------
 
-// One Satz (Durchgang) of 30 throws: 15 in die Vollen, then 15 Abräumen.
-export type SheetSet = { throws: number[]; volle: number | null; abraeumer: number | null; gesamt: number | null };
+// One throw as printed: the bold result, whether it is marked F (Fehlwurf),
+// and the pin picture above it: 9 characters, row by row from the top (rows of
+// 1, 2, 3, 2, 1 pins, each left to right), "x" for a filled circle (pin down)
+// and "o" for an empty one (still standing). In the Abräumen the pins knocked
+// earlier in the same picture are filled too. null = not read.
+export type Throw = { pins: number; fault: boolean; picture: string | null };
+
+// One Satz (Durchgang) of 30 throws: 15 in die Vollen, then 15 Abräumen, with
+// the sums printed in its header for checking.
+export type SheetSet = {
+  throws: Throw[];
+  volle: number | null;
+  abraeumer: number | null;
+  gesamt: number | null;
+  fehlwurf: number | null;
+};
+
+// Where each of the 9 pins sits in the diamond, in picture order: col from
+// -2 (left) to 2 (right), row from 0 (top) to 4 (bottom).
+export const PIN_SPOTS = [
+  { col: 0, row: 0 },
+  { col: -1, row: 1 },
+  { col: 1, row: 1 },
+  { col: -2, row: 2 },
+  { col: 0, row: 2 },
+  { col: 2, row: 2 },
+  { col: -1, row: 3 },
+  { col: 1, row: 3 },
+  { col: 0, row: 4 },
+] as const;
+
+// "xxoo…" → true for every pin down; null unless it is 9 x/o.
+export function parsePicture(picture: string | null | undefined): boolean[] | null {
+  const clean = String(picture ?? "").toLowerCase().replace(/[^xo]/g, "");
+  return clean.length === 9 ? [...clean].map((char) => char === "x") : null;
+}
+
+export const pictureOf = (down: boolean[]) => down.map((pin) => (pin ? "x" : "o")).join("");
+
+export type ThrowCheck = {
+  index: number; // 0–29, throw number − 1
+  pins: number;
+  fault: boolean;
+  picture: boolean[] | null; // after the throw, true = down
+  before: boolean[] | null; // the picture the throw was made at
+  down: number | null; // filled circles after the throw
+  // What fell by the picture; differs from pins when one of them was misread.
+  byPicture: number | null;
+  mismatch: boolean;
+  two: boolean;
+  golden: boolean;
+  // Throw 29 with 8 down and 1 standing that is still no Goldener.
+  nearGolden: boolean;
+  // A complete 0 (all 9 standing) or a single pin at the full picture.
+  odd: "zero" | "one" | null;
+};
+
+export type SetCheck = {
+  throws: ThrowCheck[];
+  volle: number; // the read results added up
+  abraeumer: number;
+  faults: number;
+  warnings: string[];
+};
+
+const allUp = () => Array<boolean>(9).fill(false);
+
+// Zweier: the picture shows 7 standing and 2 down, wherever and whenever.
+// Goldener: throw 29, a 0, marked F, picture 8 down and 1 standing.
+// Both come from the picture alone, so one misread result doesn't throw off
+// the rest of the Satz. Without a picture they fall back to counting the
+// pins standing from the results.
+export function checkSet(set: SheetSet): SetCheck {
+  const throws: ThrowCheck[] = [];
+  const warnings: string[] = [];
+  let previous: boolean[] | null = allUp();
+  let standing = 9; // from the results, for throws without a picture
+  set.throws.forEach((entry, index) => {
+    const fresh = index <= 15 || (previous !== null && previous.every(Boolean));
+    if (index < 15 || standing === 0 || index === 15) standing = 9;
+    const before = fresh ? allUp() : previous;
+    const picture = parsePicture(entry.picture);
+    const down = picture ? picture.filter(Boolean).length : null;
+    const downBefore = before ? before.filter(Boolean).length : null;
+    const byPicture = picture && downBefore !== null ? down! - downBefore : null;
+    // Pins down before the throw stay down.
+    const keeps = !picture || !before || before.every((pin, k) => !pin || picture[k]);
+    const mismatch = (byPicture !== null && byPicture !== entry.pins) || !keeps || (entry.fault && entry.pins > 0);
+    const two = down !== null ? down === 2 : standing === 9 && entry.pins === 2;
+    const golden = index === 28 && entry.pins === 0 && entry.fault && (down !== null ? down === 8 : standing === 1);
+    const odd = down === 0 ? "zero" : down === 1 ? "one" : null;
+    throws.push({
+      index,
+      pins: entry.pins,
+      fault: entry.fault,
+      picture,
+      before,
+      down,
+      byPicture,
+      mismatch,
+      two,
+      golden,
+      nearGolden: index === 28 && !golden && (down !== null ? down === 8 : standing - entry.pins === 1),
+      odd,
+    });
+    standing = index < 15 ? 9 : Math.max(0, standing - entry.pins);
+    previous = picture;
+  });
+  const volle = set.throws.slice(0, 15).reduce((sum, entry) => sum + entry.pins, 0);
+  const abraeumer = set.throws.slice(15, 30).reduce((sum, entry) => sum + entry.pins, 0);
+  const faults = set.throws.filter((entry) => entry.fault).length;
+  if (set.throws.length !== 30) warnings.push(`${set.throws.length} statt 30 Würfe gelesen.`);
+  if (set.volle !== null && set.volle !== volle) warnings.push(`Volle ergeben ${volle}, auf dem Zettel steht ${set.volle}.`);
+  if (set.abraeumer !== null && set.abraeumer !== abraeumer) warnings.push(`Abräumer ergeben ${abraeumer}, auf dem Zettel steht ${set.abraeumer}.`);
+  const mismatches = throws.filter((entry) => entry.mismatch).length;
+  if (mismatches > 0) warnings.push(`${mismatches === 1 ? "1 Wurf passt" : `${mismatches} Würfe passen`} nicht zum Kegelbild.`);
+  return { throws, volle, abraeumer, faults, warnings };
+}
 
 export type SheetResult = {
   twos: number;
@@ -179,50 +379,30 @@ export type SheetResult = {
   // Where they happened, e.g. "Satz 3, Wurf 6", for checking against the paper.
   twoAt: string[];
   goldenAt: string[];
+  oddAt: { at: string; kind: "zero" | "one" }[];
+  mismatches: number;
   warnings: string[];
 };
 
-// Zweier: a 2 thrown at the full picture, all nine pins standing. That is
-// every throw in die Vollen (1–15) and, in the Abräumen (16–30), the first
-// throw after the pins were set up again.
-// Goldener: throw 29 knocks nothing over while a single pin was standing.
-// In the Abräumen, the pins standing follow from the throws: 9 at the start,
-// minus what fell, set up again once all 9 are down. A Fehlwurf counts 0 and
-// leaves the pins as they were.
 export function analyzeSheet(sets: SheetSet[]): SheetResult {
-  const result: SheetResult = { twos: 0, golden: 0, twoAt: [], goldenAt: [], warnings: [] };
+  const result: SheetResult = { twos: 0, golden: 0, twoAt: [], goldenAt: [], oddAt: [], mismatches: 0, warnings: [] };
   sets.forEach((set, index) => {
     const label = `Satz ${index + 1}`;
-    const throws = set.throws;
-    if (throws.length !== 30) {
-      result.warnings.push(`${label}: ${throws.length} statt 30 Würfe gelesen.`);
-    }
-    const volle = throws.slice(0, 15).reduce((a, b) => a + b, 0);
-    const abraeumer = throws.slice(15, 30).reduce((a, b) => a + b, 0);
-    if (set.volle !== null && set.volle !== volle) result.warnings.push(`${label}: Volle ergeben ${volle}, auf dem Zettel steht ${set.volle}.`);
-    if (set.abraeumer !== null && set.abraeumer !== abraeumer)
-      result.warnings.push(`${label}: Abräumer ergeben ${abraeumer}, auf dem Zettel steht ${set.abraeumer}.`);
-
-    let standing = 9;
-    throws.forEach((pins, i) => {
-      // In die Vollen, every throw is at the full picture.
-      if (i < 15) standing = 9;
-      if (standing === 9 && pins === 2) {
+    const check = checkSet(set);
+    for (const entry of check.throws) {
+      const at = `${label}, Wurf ${entry.index + 1}`;
+      if (entry.two) {
         result.twos += 1;
-        result.twoAt.push(`${label}, Wurf ${i + 1}`);
+        result.twoAt.push(at);
       }
-      if (i === 28 && standing === 1 && pins === 0) {
+      if (entry.golden) {
         result.golden += 1;
-        result.goldenAt.push(`${label}, Wurf 29`);
+        result.goldenAt.push(at);
       }
-      if (i < 15) return;
-      standing -= pins;
-      if (standing < 0) {
-        result.warnings.push(`${label}: Wurf ${i + 1} hat mehr Kegel als noch standen.`);
-        standing = 0;
-      }
-      if (standing === 0) standing = 9;
-    });
+      if (entry.odd) result.oddAt.push({ at, kind: entry.odd });
+      if (entry.mismatch) result.mismatches += 1;
+    }
+    result.warnings.push(...check.warnings.map((warning) => `${label}: ${warning}`));
   });
   return result;
 }
@@ -238,6 +418,8 @@ export type ReportPlayer = {
   mp: number | null;
   mass: boolean;
   substitute: boolean;
+  // For a substitute: the Satz (2 to 4) they came in at; null if unknown.
+  enteredSet: number | null;
 };
 
 export type Report = {
@@ -253,17 +435,37 @@ export type Report = {
 
 export type ThrowSheet = { name: string; sets: SheetSet[] };
 
-// A substitute shares the block of the player before them: both get the
-// block's figures and pay half.
-export function linesFromReport(report: Report): Line[] {
+// A substitute shares the block of the player before them: both keep the
+// block's Kegel and Mannschaftspunkt, the Fehler go to whoever threw the
+// Satz, and the Durchgänge decide the general costs (see feesOf). Unknown
+// when they came in: after 2 Durchgänge. Anyone not among the Stammspieler
+// is an Aushilfe and pays nothing.
+export function linesFromReport(report: Report, regulars: string[] = []): Line[] {
   const lines: Line[] = [];
+  let previous: ReportPlayer | null = null;
   for (const player of report.players) {
     const starter = lines.at(-1);
-    if (player.substitute && starter) {
+    if (player.substitute && starter && previous && !starter.half) {
+      const entered = player.enteredSet !== null && player.enteredSet >= 2 && player.enteredSet <= 4 ? player.enteredSet : 3;
+      const starterSets = entered - 1;
+      const blockErrors = starter.errors;
+      const starterErrors =
+        previous.sets.length === 4 ? previous.sets.slice(0, starterSets).reduce((sum, set) => sum + set.fe, 0) : blockErrors;
       starter.half = true;
-      lines.push({ ...starter, name: player.name, mass: player.mass, half: true });
+      starter.sets = starterSets;
+      starter.errors = Math.min(blockErrors, starterErrors);
+      lines.push({
+        ...starter,
+        name: player.name,
+        mass: player.mass,
+        errors: Math.max(0, blockErrors - starterErrors),
+        sets: 4 - starterSets,
+        guest: !isRegular(player.name, regulars),
+      });
+      previous = null;
       continue;
     }
+    previous = player;
     lines.push({
       name: player.name,
       started: true,
@@ -277,6 +479,9 @@ export function linesFromReport(report: Report): Line[] {
       conduct: false,
       late: false,
       half: false,
+      sets: null,
+      guest: !isRegular(player.name, regulars),
+      wurfschein: [],
     });
   }
   return lines;
@@ -295,6 +500,9 @@ export const emptyLine = (name = ""): Line => ({
   conduct: false,
   late: false,
   half: false,
+  sets: null,
+  guest: false,
+  wurfschein: [],
 });
 
 // Season from a date: from July on it is the next season, "2026-27".
@@ -332,5 +540,44 @@ export function cleanLine(input: Partial<Line>): Line {
     conduct: input.conduct === true,
     late: input.late === true,
     half: input.half === true,
+    sets: input.half === true && [1, 2, 3].includes(Number(input.sets)) ? Number(input.sets) : null,
+    guest: input.guest === true,
+    wurfschein: cleanSheet(input.wurfschein),
   };
+}
+
+const nullableCount = (value: unknown, max: number) =>
+  value === null || value === undefined || value === "" ? null : count(value, max);
+
+export function cleanSheet(input: unknown): SheetSet[] {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, 4).map((raw) => {
+    const set = (raw ?? {}) as Partial<Record<keyof SheetSet, unknown>>;
+    const throws = (Array.isArray(set.throws) ? set.throws : []).slice(0, 30).map((value) => {
+      const entry = (value ?? {}) as Partial<Record<keyof Throw, unknown>>;
+      const picture = parsePicture(typeof entry.picture === "string" ? entry.picture : null);
+      return { pins: count(entry.pins, 9), fault: entry.fault === true, picture: picture ? pictureOf(picture) : null };
+    });
+    return {
+      throws,
+      volle: nullableCount(set.volle, 135),
+      abraeumer: nullableCount(set.abraeumer, 135),
+      gesamt: nullableCount(set.gesamt, 270),
+      fehlwurf: nullableCount(set.fehlwurf, 30),
+    };
+  });
+}
+
+export function cleanRegulars(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of input.slice(0, 60)) {
+    const name = String(value ?? "").trim().slice(0, 80);
+    const key = nameKey(name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
 }

@@ -2,7 +2,7 @@
 // or PDF. It only transcribes numbers; what they cost is worked out in
 // data.ts, where it can be checked and changed.
 import Anthropic from "@anthropic-ai/sdk";
-import type { Report, ReportPlayer, SheetSet, ThrowSheet } from "./data";
+import { cleanSheet, type Report, type ReportPlayer, type ThrowSheet } from "./data";
 
 // The cheapest model: reading printed numbers off a sheet doesn't need more,
 // and the sums in data.ts catch what it misreads.
@@ -98,8 +98,13 @@ const reportSchema = {
           mp: { type: ["number", "null"], description: "Mannschaftspunkt of this player: 1, 0.5 or 0; null if not printed" },
           handMarks: { type: "string", description: "Handwritten letters or marks next to this player's name or block, e.g. 'M' (upper or lower case); empty if none" },
           substitute: { type: "boolean", description: "true if this player was substituted in during the match" },
+          enteredSet: {
+            type: ["integer", "null"],
+            description:
+              "Substitute only: the Satz (2, 3 or 4) they came in at, e.g. 'ab Wurf 61' or their name next to Satz 3 means 3; null if not shown or not a substitute",
+          },
         },
-        required: ["name", "sets", "volle", "abr", "fe", "ges", "sp", "mp", "handMarks", "substitute"],
+        required: ["name", "sets", "volle", "abr", "fe", "ges", "sp", "mp", "handMarks", "substitute", "enteredSet"],
         additionalProperties: false,
       },
     },
@@ -111,7 +116,7 @@ const reportSchema = {
 
 const reportSystem = `You transcribe a German nine-pin bowling (Sportkegeln, 120 Wurf) match report ("Spielbericht", e.g. from the BSKV) from a photo or PDF.
 Layout: the home team ("Gastgeber"/"Heim") is on the left, the guest team ("Gast") on the right. Each player has a block with 4 rows (Sätze/Durchgänge, 30 throws each) and a bold total row. Left blocks read: Volle, Abr, Fe, Ges, SP, MP. Right blocks are mirrored: MP, SP, Ges, Fe, Abr, Volle. MP (Mannschaftspunkt, 1, 0.5 or 0) is printed once per player, in the middle of the block.
-Return only the players of the team the user names. Read every digit carefully: per set Volle + Abr = Ges, and the total row is the sum of the sets; use that to check yourself, but transcribe what is printed. Handwritten additions (like an "M" next to a name) belong in handMarks. If a block lists two players because of a substitution, return both: the starting player with the block's figures and the substitute with sets [] and zeros, substitute true.
+Return only the players of the team the user names. Read every digit carefully: per set Volle + Abr = Ges, and the total row is the sum of the sets; use that to check yourself, but transcribe what is printed. Handwritten additions (like an "M" next to a name) belong in handMarks. If a block lists two players because of a substitution, return both: the starting player with the block's figures (all 4 sets) and the substitute with sets [] and zeros, substitute true, and enteredSet: the Satz the substitute came in at, from a throw number ("ab Wurf 61" = Satz 3) or where the substitute's name stands in the block.
 Ignore the opponent's players and the report's footer.`;
 
 type RawReport = {
@@ -132,6 +137,7 @@ type RawReport = {
     mp: number | null;
     handMarks: string;
     substitute: boolean;
+    enteredSet: number | null;
   }[];
   notes: string;
 };
@@ -165,6 +171,12 @@ export async function readReport(upload: Upload, team: string): Promise<Report> 
       });
     }
     const mp = player.mp === null || player.mp === undefined ? null : Number(player.mp);
+    const substitute = player.substitute === true;
+    const entered = Number(player.enteredSet);
+    const enteredSet = substitute && [2, 3, 4].includes(entered) ? entered : null;
+    if (substitute && enteredSet === null) {
+      warnings.push(`${name}: nicht erkennbar, wann eingewechselt wurde. Angenommen nach 2 Durchgängen, bitte prüfen.`);
+    }
     return {
       name,
       sets,
@@ -173,10 +185,17 @@ export async function readReport(upload: Upload, team: string): Promise<Report> 
       mp: mp === null || ![0, 0.5, 1].includes(mp) ? null : mp,
       // A handwritten "M" next to the name marks a Maß.
       mass: /\bm\b/i.test(text(player.handMarks, 40)),
-      substitute: player.substitute === true,
+      substitute,
+      enteredSet,
     };
   });
   if (players.length === 0) warnings.push(`Keine Spieler von „${team}“ gefunden.`);
+  players.forEach((player, index) => {
+    const starter = players[index - 1];
+    if (player.substitute && starter && starter.sets.length !== 4) {
+      warnings.push(`${starter.name}: Sätze nicht lesbar, alle Fehler des Blocks stehen bei ihm statt bei ${player.name}. Bitte aufteilen.`);
+    }
+  });
   const date = typeof raw.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : null;
   const matchday = Number.isInteger(raw.matchday) && (raw.matchday as number) > 0 && (raw.matchday as number) < 100 ? raw.matchday : null;
   return {
@@ -209,12 +228,30 @@ const sheetSchema = {
             items: {
               type: "object",
               properties: {
-                throws: { type: "array", items: { type: "integer" }, description: "The 30 bold results in throw order 1..30; a Fehlwurf (F) is 0" },
+                throws: {
+                  type: "array",
+                  description: "The 30 throws in order 1..30",
+                  items: {
+                    type: "object",
+                    properties: {
+                      pins: { type: "integer", description: "The bold result 0-9; a Fehlwurf is 0" },
+                      fault: { type: "boolean", description: "true if the throw is marked F (Fehlwurf)" },
+                      picture: {
+                        type: "string",
+                        description:
+                          "The pin diagram above the result: 9 characters, row by row from the top (rows of 1, 2, 3, 2, 1 circles), left to right in each row; x = filled/black circle, o = empty/white circle",
+                      },
+                    },
+                    required: ["pins", "fault", "picture"],
+                    additionalProperties: false,
+                  },
+                },
                 volle: { type: ["integer", "null"], description: "Printed 'Volle (15)' value of this Satz" },
                 abraeumer: { type: ["integer", "null"], description: "Printed 'Abräumer (15)' value" },
+                fehlwurf: { type: ["integer", "null"], description: "Printed 'Fehlwurf' value of this Satz" },
                 gesamt: { type: ["integer", "null"], description: "Printed 'Gesamt' of this Satz" },
               },
-              required: ["throws", "volle", "abraeumer", "gesamt"],
+              required: ["throws", "volle", "abraeumer", "fehlwurf", "gesamt"],
               additionalProperties: false,
             },
           },
@@ -229,24 +266,23 @@ const sheetSchema = {
 } as const;
 
 const sheetSystem = `You transcribe German nine-pin bowling throw sheets ("Wurfschein", e.g. printed by CCKv2) from a photo or PDF.
-Each sheet belongs to one player (name at the top) and has 4 Sätze. Each Satz has a header (Satz n, Bahn, Volle (15), Abräumer (15), Fehlwurf, Gesamt) and 30 throws in two rows of 15: throws 1-15 are "in die Vollen", 16-30 "Abräumen". Under each pin diagram is a small grey throw number and a bold result (0-9); a diagram marked F is a Fehlwurf with result 0.
-Return the bold results in order. Check yourself: throws 1-15 add up to Volle, throws 16-30 to Abräumer. Parts of the paper may be in shadow; read them carefully.`;
+Each sheet belongs to one player (name at the top) and has 4 Sätze. Each Satz has a header (Satz n, Bahn, Volle (15), Abräumer (15), Fehlwurf, Gesamt) and 30 throws in two rows of 15: throws 1-15 are "in die Vollen", 16-30 "Abräumen".
+Every throw is a small box: a pin diagram on top, below it a small grey throw number and a bold result (0-9). A throw marked F is a Fehlwurf with result 0.
+The pin diagram is a diamond of 9 circles in rows of 1, 2, 3, 2 and 1 from the top. A filled (black) circle is a pin that is down after this throw, an empty (white) circle a pin still standing. In the Abräumen, pins knocked down by earlier throws of the same picture are filled too. Write the diagram row by row from the top, left to right within each row: x for filled, o for empty, e.g. "xxxxoxxxx" is 8 down and the middle pin standing.
+Read every box, also the diagrams; they matter as much as the numbers. Check yourself: throws 1-15 add up to Volle, throws 16-30 to Abräumer. Parts of the paper may be in shadow; read them carefully.`;
+
+type RawThrow = { pins: number; fault: boolean; picture: string };
+type RawSet = { throws: RawThrow[]; volle: number | null; abraeumer: number | null; fehlwurf: number | null; gesamt: number | null };
 
 export async function readThrowSheets(upload: Upload): Promise<ThrowSheet[]> {
-  const raw = await ask<{ sheets: { name: string; sets: SheetSet[] }[] }>(
+  const raw = await ask<{ sheets: { name: string; sets: RawSet[] }[] }>(
     upload,
     sheetSystem,
-    "Transcribe every player sheet in this document.",
+    "Transcribe every player sheet in this document, with every pin diagram.",
     sheetSchema,
   );
-  const nullable = (value: unknown) => (value === null || value === undefined ? null : int(value));
   return (Array.isArray(raw.sheets) ? raw.sheets : []).slice(0, 12).map((sheet) => ({
     name: text(sheet.name, 80),
-    sets: (Array.isArray(sheet.sets) ? sheet.sets : []).slice(0, 4).map((set) => ({
-      throws: (Array.isArray(set.throws) ? set.throws : []).slice(0, 30).map((pins) => Math.min(9, int(pins))),
-      volle: nullable(set.volle),
-      abraeumer: nullable(set.abraeumer),
-      gesamt: nullable(set.gesamt),
-    })),
+    sets: cleanSheet(sheet.sets),
   }));
 }

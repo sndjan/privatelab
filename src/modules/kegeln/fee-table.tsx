@@ -1,6 +1,6 @@
 "use client";
 
-import { columns, displayName, feesOf, formatEuro, type Fees, type Line, type Rates } from "./data";
+import { columns, displayName, formatEuro, linesFees, swapLabel, type Fees, type Line, type Rates } from "./data";
 
 type Row = { line: Line; fees: Fees };
 type Props = {
@@ -15,7 +15,8 @@ type Props = {
 // the spreadsheet, one column per kind of fee with its amount in the header.
 export function FeeTable(props: Props) {
   const { lines, rates, threshold } = props;
-  const rows = lines.map((line) => ({ line, fees: feesOf(line, rates, threshold) }));
+  const fees = linesFees(lines, rates, threshold);
+  const rows = lines.map((line, index) => ({ line, fees: fees[index] }));
   // A fee switched off in the settings (0 €) is left out.
   const shown = columns.filter((column) => rates[column.id] > 0);
   return (
@@ -54,10 +55,16 @@ function FeeList({ rows, shown, threshold, nicknames }: Inner) {
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">
                 {name}
-                {row.line.half && <span className="font-normal text-muted-foreground"> (ausgewechselt, halbe Kosten)</span>}
+                {row.line.guest ? (
+                  <span className="font-normal text-muted-foreground"> (Aushilfe)</span>
+                ) : (
+                  row.line.half && <span className="font-normal text-muted-foreground"> ({swapLabel(row.line)})</span>
+                )}
               </p>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                {parts.length === 0
+                {row.line.guest
+                  ? "zahlt nichts"
+                  : parts.length === 0
                   ? "nichts"
                   : parts.map((part, i) => (
                       // Each fee stays on one line; the dot stays with the fee before it.
@@ -105,10 +112,14 @@ function FeeGrid({ rows, shown, threshold, rates, nicknames }: Inner) {
         </thead>
         <tbody>
           {rows.map(({ line, fees }, index) => (
-            <tr key={index} className="border-b last:border-0">
+            <tr key={index} className={`border-b last:border-0 ${line.guest ? "text-muted-foreground" : ""}`}>
               <th scope="row" className="py-2 pr-2 text-left font-medium whitespace-nowrap">
                 {displayName(line.name, nicknames)}
-                {line.half && <span className="font-normal text-muted-foreground"> (½)</span>}
+                {line.guest ? (
+                  <span className="font-normal"> (Aushilfe)</span>
+                ) : (
+                  line.half && <span className="font-normal text-muted-foreground"> ({swapLabel(line, true)})</span>
+                )}
               </th>
               {shown.map((column) => (
                 <td key={column.id} className="px-1.5 py-2 text-right whitespace-nowrap">
