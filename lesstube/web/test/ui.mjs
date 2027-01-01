@@ -125,7 +125,7 @@ assert.ok(tags.includes("Später ansehen") && tags.some((t) => t !== "Später an
 await shot("4-start-gemischt");
 await page.locator(".chip", { hasText: "Später ansehen" }).click();
 assert.ok((await order()).every((t) => t.startsWith("Gespeichertes Video")));
-assert.equal((await stored("videos")).dead0000000?.dead ?? true, true);
+await page.waitForFunction(() => JSON.parse(localStorage.getItem("videos") ?? "{}").dead0000000?.dead === true);
 
 // Subscriptions, newest first.
 await tab("Abos");

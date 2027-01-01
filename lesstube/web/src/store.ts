@@ -268,6 +268,8 @@ export function watched(id: string, src: Source, secs: number, progress: Omit<Pr
 
 export function play(id: string, src: Source, context: string[] = []) {
   session = null;
+  const video = videos[id];
+  if (video?.channel && !video.channelId) video.channelId = library.channels.find((c) => c.title === video.channel)?.id;
   const from = context.indexOf(id);
   const next = [...context.slice(from + 1), ...context.slice(0, Math.max(0, from))].filter((n) => n !== id && offered(n)).slice(0, 15);
   const p = history.progress[id];

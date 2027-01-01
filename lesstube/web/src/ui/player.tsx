@@ -217,7 +217,7 @@ function Watching({ playing }: { playing: Playing }) {
                 <Avatar id={video.channelId} title={video.channel} size={40} />
                 <b>{video.channel}</b>
               </button>
-              {video.channelId && <SubButton id={video.channelId} onSubscribe={() => void subscribeTo(id)} />}
+              {(video.channelId || video.handle) && <SubButton id={video.channelId} onSubscribe={() => void subscribeTo(id)} />}
             </div>
           )}
           <div class="pills">

@@ -8,6 +8,9 @@ import java.net.URL
 object YouTube {
     private const val LIMIT = 6_000_000
 
+    // Asks for the desktop pages: the mobile ones don't name the channel's id.
+    private const val DESKTOP = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+
     fun get(address: String, key: String): Pair<Int, String> {
         val url = URL(address)
         if (url.protocol != "https" || url.host !in setOf("www.youtube.com", "www.googleapis.com")) throw IOException("host")
@@ -22,6 +25,7 @@ object YouTube {
                 // Marks YouTube's cookie question as answered; in Europe it
                 // would otherwise come instead of a channel's page.
                 connection.setRequestProperty("Cookie", "SOCS=CAI")
+                connection.setRequestProperty("User-Agent", DESKTOP)
             }
             val status = connection.responseCode
             val stream = (if (status < 400) connection.inputStream else connection.errorStream) ?: return status to ""

@@ -3,6 +3,8 @@ export type Video = {
   title: string;
   channel: string;
   channelId?: string;
+  // The channel's @name, when its id isn't known.
+  handle?: string;
   // Seconds. Unknown until the API or the player tells it.
   dur?: number;
   // Upload time (ms).

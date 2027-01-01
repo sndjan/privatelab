@@ -60,9 +60,11 @@ export function summarize(all: Watch[], range: Range, now: number) {
   const sources: Record<Source, number> = { later: 0, subs: 0, topic: 0, other: 0 };
   const hours = Array.from({ length: 24 }, () => 0);
   for (const w of watches) {
-    const key = w.channelId ?? w.channel;
+    // By name: the id isn't known for every video.
+    const key = w.channel || w.channelId || "";
     const entry = channels.get(key) ?? { key, channel: w.channel, channelId: w.channelId, secs: 0, videos: 0, ids: new Set() };
     entry.secs += w.secs;
+    entry.channelId ??= w.channelId;
     entry.ids.add(w.v);
     entry.videos = entry.ids.size;
     channels.set(key, entry);

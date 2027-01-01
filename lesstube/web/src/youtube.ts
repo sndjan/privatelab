@@ -1,5 +1,5 @@
 import { native } from "./bridge.ts";
-import { type ChannelRef, parseChannelPage, parseDuration, parseFeed, safePicture, unescapeXml } from "./lib/parse.ts";
+import { type ChannelRef, channelRef, parseChannelPage, parseDuration, parseFeed, safePicture, unescapeXml } from "./lib/parse.ts";
 import type { Settings, Video } from "./lib/types.ts";
 
 // Everything that is read from YouTube. With an API key the official Data API
@@ -160,7 +160,8 @@ export async function oembed(id: string): Promise<Video | null> {
   if ([400, 401, 403, 404].includes(status)) return { id, title: "", channel: "", dead: true };
   if (status !== 200) return null;
   const data = JSON.parse(body) as { title: string; author_name: string; author_url?: string };
-  return { id, title: data.title, channel: data.author_name, channelId: data.author_url?.match(/\/channel\/(UC[\w-]{22})/)?.[1] };
+  const ref = channelRef(data.author_url ?? "");
+  return { id, title: data.title, channel: data.author_name, ...(ref && ("id" in ref ? { channelId: ref.id } : { handle: ref.handle })) };
 }
 
 type SearchItems = { items?: { id: { videoId?: string }; snippet: { title: string; channelTitle: string; channelId: string; publishedAt: string } }[] };

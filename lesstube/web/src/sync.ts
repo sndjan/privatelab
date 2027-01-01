@@ -175,7 +175,19 @@ export async function addChannel(ref: ChannelRef, patch: { sub?: boolean; topic?
 export async function subscribeTo(videoId: string) {
   const video = videos[videoId];
   const id = video?.channelId;
-  if (!id) return toast("Der Kanal ist noch nicht bekannt.");
+  if (!id) {
+    // Known by its @name only: look the channel up first.
+    if (!video?.handle) return toast("Der Kanal ist noch nicht bekannt.");
+    try {
+      const channel = await addChannel({ handle: video.handle });
+      video.channelId = channel.id;
+      changed("videos");
+      toast(`${channel.title} abonniert`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error));
+    }
+    return;
+  }
   upsertChannel({ id, title: video.channel });
   setSub(id, true);
   void sync();

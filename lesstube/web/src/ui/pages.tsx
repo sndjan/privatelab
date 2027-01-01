@@ -706,7 +706,7 @@ export function VideoMenu() {
             toast("In „Später ansehen“ gespeichert");
           })}
       {isDone(id) ? item("replay", "Als nicht gesehen markieren", () => setDone(id, false)) : item("check", "Schon gesehen", () => setDone(id, true))}
-      {video?.channelId && !channel?.sub && item("subs", `${video.channel} abonnieren`, () => void subscribeTo(id))}
+      {(video?.channelId || video?.handle) && !channel?.sub && item("subs", `${video.channel} abonnieren`, () => void subscribeTo(id))}
       {channel && item("user", "Zum Kanal", () => open({ kind: "channel", id: channel.id }))}
       {item("hide", "Nicht mehr vorschlagen", () => hide(id))}
       {item("share", "Teilen", () => shareVideo(id))}
