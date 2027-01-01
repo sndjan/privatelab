@@ -88,7 +88,8 @@ class MainActivity : ComponentActivity() {
             val edge = insets.getInsets(types)
             if (fullscreen == null) root.updatePadding(edge.left, edge.top, edge.right, edge.bottom)
             else root.updatePadding(0, 0, 0, 0)
-            insets
+            // Used up here, or newer WebViews make room for the keyboard twice.
+            WindowInsetsCompat.CONSUMED
         }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             root.addView(TextView(this).apply {
@@ -121,8 +122,6 @@ class MainActivity : ComponentActivity() {
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
-            allowContentAccess = false
-            // The layout is made for phones; the system's font size still counts.
             setSupportZoom(false)
         }
         // YouTube's player keeps its consent and "not a bot" state in cookies.
@@ -244,7 +243,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     val (status, body) = YouTube.get(ask.getString("url"), ask.optString("key"))
                     done(true, body, status)
-                } catch (e: IOException) {
+                } catch (e: Exception) {
                     done(false, e.message)
                 }
             }
