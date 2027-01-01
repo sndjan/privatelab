@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">LessTube</string>
+    <string name="share_label">In LessTube speichern</string>
+    <string name="old_webview">LessTube braucht eine neuere Version von „Android System WebView“. Aktualisiere sie im Play Store und starte LessTube neu.</string>
+</resources>

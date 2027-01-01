@@ -1,0 +1,19 @@
+{
+  "name": "lesstube-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@fontsource-variable/figtree": "^6.0.1",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

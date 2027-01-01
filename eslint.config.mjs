@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Supabase edge functions run on Deno, not in the Next.js app.
     "supabase/functions/**",
+    // LessTube is an Android app of its own.
+    "lesstube/**",
   ]),
 ]);
 
